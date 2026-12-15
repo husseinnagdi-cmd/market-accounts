@@ -105,6 +105,10 @@ nav.bottom a.fab svg.i{width:30px;height:30px;stroke-width:2.6}
 .w-final{border-top:1px solid var(--bd);margin-top:4px;padding-top:8px;font-size:16px}
 .w-final span{color:var(--txt);font-weight:800}
 .w-final b{font-size:19px;font-weight:900}
+.svc-tu{display:flex;align-items:center;justify-content:center;gap:5px;width:100%;margin-top:9px;padding:9px 6px;border-radius:12px;border:1px solid color-mix(in srgb,var(--c) 40%,transparent);background:color-mix(in srgb,var(--c) 10%,transparent);color:var(--txt);font:inherit;font-weight:800;font-size:13px;cursor:pointer;min-height:40px}
+.svc-tu svg.i{width:16px;height:16px;color:var(--c)}
+.svc-pend{display:flex;align-items:center;gap:5px;margin-top:8px;font-size:11.5px;color:var(--amb);font-weight:700}
+.svc-pend svg.i{width:14px;height:14px}
 .svc-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
 .svc{background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:12px;box-shadow:var(--sh);color:inherit;text-decoration:none;position:relative;overflow:hidden;display:block}
 .svc:after{content:'';position:absolute;inset:auto 0 0 0;height:3px;background:var(--c);opacity:.9}
@@ -1441,12 +1445,12 @@ var BRAND = {
   insta: {bg: 'linear-gradient(135deg,#7b2ff7,#1d7cf2)', name: 'انستا باي', svg: '<path d="M11 21.5 28.5 12l-5 17-4.2-6.3z" fill="#fff"/><path d="M19.3 22.7 28.5 12" stroke="#5a3fe0" stroke-width="1.6"/>'}
 };
 function brandLogo(id){ var b = BRAND[id]; return '<span class="blogo" style="background:' + b.bg + '"><svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">' + b.svg + '</svg></span>'; }
-function svcCard(id, rows, href, sub){
+function svcCard(id, rows, href, sub, extra){
   var tag = href ? 'a' : 'div';
   var h = '<' + tag + ' class="svc" style="--c:' + (id === 'insta' ? 'var(--c-insta)' : dcol(id)) + '"' + (href ? ' href="' + href + '"' : '') + '>';
   h += '<div class="svc-h">' + brandLogo(id) + '<div class="svc-n">' + BRAND[id].name + (sub ? '<small>' + sub + '</small>' : '') + '</div></div>';
   rows.forEach(function(r){ h += '<div class="svc-r' + (r[2] ? ' big' : '') + '"><span>' + r[0] + '</span><b class="num' + (r[1] < 0 ? ' neg' : '') + '">' + fmt(r[1]) + '</b></div>'; });
-  return h + '</' + tag + '>';
+  return h + (extra || '') + '</' + tag + '>';
 }
 function worthCalc(c){
   c = c || C.current;
@@ -1477,10 +1481,23 @@ function worthSheet(){
   h += '<button class="btn sec" onclick="closeSheet()">تمام</button>';
   openSheet(h);
 }
+function openDraft(){
+  if (D && D.isNew) return D;
+  var sv = null; try { sv = JSON.parse(localStorage.getItem('ma_draft') || 'null'); } catch (e) {}
+  return sv;
+}
+function pendingTopups(m){
+  var d = openDraft(); if (!d || !d.ops) return 0;
+  return d.ops.reduce(function(t, o){ var ty = T(o.type); return t + (o.drawer === m && ty && (ty.effect === 'safe_out' || ty.effect === 'pay_add') && ty.m > 0 && !ty.d ? E.n(o.m) : 0); }, 0);
+}
+function tuBtn(m){
+  var pt = pendingTopups(m);
+  return (pt ? '<div class="svc-pend">' + IC('clock') + '<span>+<b class="num">' + fmt(pt) + '</b> تزويد في الشفت المفتوح</span></div>' : '') + '<button class="svc-tu" onclick="A.homeTopup(\'' + m + '\')">' + IC('plus') + 'تزويد رصيد</button>';
+}
 function homeBalances(c){
   var h = '<div class="sec-title">الأرصدة دلوقتي</div><div class="svc-grid">';
-  h += svcCard('vodafone', [['رصيد المحفظة', c.bal.vodafone, 1], ['درج فودافون كاش', c.drawer.vodafone]]);
-  ['fawry', 'momken', 'superpay'].forEach(function(m){ h += svcCard(m, [['رصيد المكنة', c.bal[m], 1], ['درج ' + BRAND[m].name, c.drawer[m]]]); });
+  h += svcCard('vodafone', [['رصيد المحفظة', c.bal.vodafone, 1], ['درج فودافون كاش', c.drawer.vodafone]], null, null, tuBtn('vodafone'));
+  ['fawry', 'momken', 'superpay'].forEach(function(m){ h += svcCard(m, [['رصيد المكنة', c.bal[m], 1], ['درج ' + BRAND[m].name, c.drawer[m]]], null, null, tuBtn(m)); });
   h += svcCard('cashier', [['الدرج (الفكّة)', c.drawer.cashier, 1]], null, 'بيفضل للشفت الجاي');
   h += svcCard('insta', [['الرصيد', C.insta.balance, 1]], '#/insta', 'حساب برّه الخزنة');
   return h + '</div>';
@@ -1861,7 +1878,7 @@ function scrMore(){
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
   h += '</div><div class="sec-title">للطوارئ</div><div class="list menu">';
   h += moreItem('#/recon', 'تسوية شاملة', 'لما الحسابات تتلغبط جامد بس' + ((C.recons || []).length ? ' · ' + C.recons.length + ' قبل كده' : ''), '', 'scale', 'var(--red)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 2.1</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 2.2</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1890,7 +1907,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 2.1</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 2.2</div>';
   return h;
 }
 function scrSnaps(){
@@ -2055,13 +2072,18 @@ var A = {
     var odr = $('#op-drawer'); if (odr) odr.addEventListener('change', A.opWarn);
     setTimeout(function(){ var w = $('#op-m-w'); if (!w) return; var f = w.style.display !== 'none' ? $('#op-m') : $('#op-d'); if (f) f.focus(); }, 50);
   },
-  topupSheet: function(drawer){
+  homeTopup: function(m){
+    if (!(D && D.isNew)) { var sv = null; try { sv = JSON.parse(localStorage.getItem('ma_draft') || 'null'); } catch (e) {} D = sv || newDraft(); }
+    A.topupSheet(m, true);
+  },
+  topupSheet: function(drawer, fromHome){
     var ts = tuType('safe'), tc = tuType('credit');
     if (!ts && !tc) { alert('أنواع تزويد الرصيد مش موجودة. رجّعها من الإعدادات > أنواع العمليات.'); return; }
     var mach = E.DRAWERS.filter(function(x){ return x.hasBal; });
     if (!drawer) drawer = mach.some(function(x){ return x.id === LAST.drawer; }) ? LAST.drawer : mach[0].id;
     TU = {src: ts ? 'safe' : 'credit'};
     var h = '<h2>تزويد رصيد مكنة</h2><div class="mut">الرصيد اللي اتضاف للمكنة أثناء الشفت</div>';
+    if (fromHome) h += '<div class="notice n-info" style="margin-top:10px">' + IC('clock') + '<div>التزويد هيتسجّل في الشفت المفتوح، ورصيد المكنة هيتحدّث لما تقفل الشفت.</div></div>';
     h += '<label>المكنة</label><select id="tu-drawer">' + mach.map(function(x){ return '<option value="' + x.id + '"' + (x.id === drawer ? ' selected' : '') + '>' + x.name + '</option>'; }).join('') + '</select>';
     h += '<label>الرصيد جه منين؟</label><div class="tabs" id="tu-src" style="margin-bottom:0">' + (ts ? '<button type="button" data-s="safe" onclick="A.tuSrc(\'safe\')">' + IC('vault') + ' من الخزنة</button>' : '') + (tc ? '<button type="button" data-s="credit" onclick="A.tuSrc(\'credit\')">' + IC('users') + ' آجل (للتاجر)</button>' : '') + '</div>';
     h += '<label>المبلغ</label>' + numInput('tu-amt', null);
@@ -2095,7 +2117,9 @@ var A = {
     if (t.effect === 'pay_add') { var nm = $('#tu-p').value.trim(); if (!nm) { alert('اكتب اسم التاجر.'); return; } pid = findOrCreatePerson(nm, 'pay'); persist(); }
     D.ops.push({id: uid(), type: t.id, drawer: dr, m: m, d: null, details: $('#tu-x').value.trim(), personId: pid});
     LAST.drawer = dr;
-    saveDraft(); closeSheet(); liveShiftNow(); toast('اتسجّل تزويد ' + fmt(m) + ' على ' + dn(dr));
+    saveDraft(); closeSheet();
+    if (route()[0] === 'shift') liveShiftNow(); else render();
+    toast('اتسجّل تزويد ' + fmt(m) + ' على ' + dn(dr));
   },
   opType: function(keepDrawer){
     var t = T($('#op-type').value); if (!t) return;
