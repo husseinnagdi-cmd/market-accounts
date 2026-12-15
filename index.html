@@ -145,6 +145,11 @@ td.n{direction:ltr;text-align:left;white-space:nowrap;font-weight:700}
 .live div{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
 .notice{display:flex;gap:10px;align-items:flex-start;border-radius:16px;padding:12px 14px;margin-bottom:12px;font-size:15px;font-weight:600}
 .notice svg.i{margin-top:2px}
+.tr-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.tr-chips button{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--bd);background:var(--card);color:var(--txt);border-radius:999px;padding:8px 14px;font-family:inherit;font-weight:800;font-size:14px;min-height:42px}
+.tr-chips button svg.i{width:16px;height:16px;color:var(--mut)}
+.tr-chips button .num{color:var(--red);font-size:12px}
+.tr-chips button.on{border-color:var(--pri);background:var(--pril);color:var(--pri)}
 .tu-box{background:color-mix(in srgb,var(--c) 9%,var(--card2));border:1px dashed color-mix(in srgb,var(--c) 45%,transparent);border-radius:16px;padding:12px;margin:6px 0 4px}
 .tu-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .tu-h b{font-size:15px}.tu-h .mut{font-size:12px}
@@ -694,6 +699,16 @@ function addDays(d, k){ var t = new Date(d + 'T12:00:00'); t.setDate(t.getDate()
 function dn(id){ return E.DRAWER_BY_ID[id] ? E.DRAWER_BY_ID[id].name : id; }
 function T(id){ return S.settings.opTypes.find(function(t){ return t.id === id; }); }
 var TU = {src: 'safe'};
+// التجار: اللي اتسجّل عليهم تزويد رصيد آجل قبل كده، الأحدث الأول، وبعدهم باقي أسماء الآجل اللي علينا
+function traderIds(){
+  var last = {};
+  S.shifts.concat(D ? [D] : []).forEach(function(sh){ (sh.ops || []).forEach(function(o){ var t = T(o.type); if (o.personId && t && t.effect === 'pay_add' && t.m > 0 && !t.d) { var k = sh.date + ':' + (sh.ts || 0); if (!last[o.personId] || last[o.personId] < k) last[o.personId] = k; } }); });
+  return last;
+}
+function traders(){
+  var last = traderIds();
+  return S.people.filter(function(p){ return p.kind === 'pay'; }).map(function(p){ var c = C.personById[p.id]; return {id: p.id, name: p.name, balance: c ? c.balance : (Number(p.opening) || 0)}; }).sort(function(a, b){ var x = last[a.id] || '', y = last[b.id] || ''; return x === y ? (b.balance - a.balance) : (x < y ? 1 : -1); });
+}
 function tuType(k){
   var eff = k === 'safe' ? 'safe_out' : 'pay_add', t = T(k === 'safe' ? 'topupSafe' : 'topupCredit');
   if (t && t.effect === eff && t.m > 0 && !t.d) return t;
@@ -1061,7 +1076,7 @@ function scrShiftForm(id){
     } else if (x.d) {
       var d = x.d, a = D.actual[d.id] || {};
       h += '<div class="card" style="--c:' + dcol(d.id) + '"><div class="dhead"><div class="ic">' + IC(x.ic) + '</div><div><h2>' + d.name + '</h2><div class="mut" id="st-' + d.id + '"></div></div></div>';
-      if (d.hasBal) h += '<div class="tu-box"><div class="tu-h"><div><b>اتزوّد رصيد ' + d.name + ' في الشفت ده؟</b><div class="mut">من الخزنة أو آجل من الشركة</div></div><button class="btn sm" onclick="A.topupSheet(\'' + d.id + '\')">' + IC('plus') + 'تزويد رصيد</button></div><div id="tu-' + d.id + '"></div></div>';
+      if (d.hasBal) h += '<div class="tu-box"><div class="tu-h"><div><b>اتزوّد رصيد ' + d.name + ' في الشفت ده؟</b><div class="mut">من الخزنة أو آجل من التاجر</div></div><button class="btn sm" onclick="A.topupSheet(\'' + d.id + '\')">' + IC('plus') + 'تزويد رصيد</button></div><div id="tu-' + d.id + '"></div></div>';
       if (d.id === 'cashier') h += '<label>مبيعات المحل (المتوقع من السيستم)</label>' + numInput('sys', D.systemSales, '0', 'oninput="A.dn(\'systemSales\',this)"');
       h += '<label>الدرج الفعلي (اللي اتعدّ)</label>' + numInput('a-' + d.id + '-drawer', a.drawer, '', 'oninput="A.dn(\'actual.' + d.id + '.drawer\',this)"');
       if (d.hasBal) h += '<label>' + (d.id === 'vodafone' ? 'رصيد المحفظة الفعلي' : 'رصيد المكنة الفعلي') + '</label>' + numInput('a-' + d.id + '-bal', a.bal, '', 'oninput="A.dn(\'actual.' + d.id + '.bal\',this)"');
@@ -1138,7 +1153,7 @@ function liveShiftNow(){
     lv.innerHTML = x;
     var tb = $('#tu-' + d.id);
     if (tb) { var tus = s.ops.filter(function(o){ var ty = T(o.type); return o.drawer === d.id && ty && ty.m > 0 && !ty.d && (ty.effect === 'safe_out' || ty.effect === 'pay_add'); });
-      tb.innerHTML = tus.length ? tus.map(function(o){ return '<div class="tu-i" onclick="A.opSheet(\'' + o.id + '\')"><span>' + IC(T(o.type).effect === 'safe_out' ? 'vault' : 'users') + esc(o.typeName) + (o.personId ? ' · ' + esc(personName(o.personId)) : '') + '</span><b class="num">+' + fmt(o.mv) + '</b></div>'; }).join('') : ''; }
+      tb.innerHTML = tus.length ? tus.map(function(o){ return '<div class="tu-i" onclick="A.opSheet(\'' + o.id + '\')"><span>' + IC(T(o.type).effect === 'safe_out' ? 'vault' : 'users') + (T(o.type).effect === 'safe_out' ? 'تزويد من الخزنة' : 'آجل للتاجر' + (o.personId ? ': ' + esc(personName(o.personId)) : '')) + '</span><b class="num">+' + fmt(o.mv) + '</b></div>'; }).join('') : ''; }
     var ch = $('#ws-' + d.id); if (ch) { ch.classList.toggle('bad', bad); ch.title = typed ? (bad ? 'فيه فرق' : 'مظبوط') : ''; }
   });
   var ol = $('#ops-list');
@@ -1218,11 +1233,12 @@ function scrDebts(kind){
   setTitle('الآجل', '<button onclick="A.debtAddSheet(\'' + kind + '\')">' + IC('plus') + 'إضافة</button>');
   var h = '<div class="grid" style="margin-bottom:14px"><a class="tile' + (kind === 'recv' ? '' : '') + '" href="#/debts/recv" style="' + (kind === 'recv' ? 'outline:2px solid var(--grn)' : '') + '"><div class="stat"><span class="ic" style="background:var(--grnbg);color:var(--grn)">' + IC('in') + '</span><div><div class="t">آجل لينا</div><div class="v num">' + fmt(C.recvTotal) + '</div></div></div></a>';
   h += '<a class="tile" href="#/debts/pay" style="' + (kind === 'pay' ? 'outline:2px solid var(--red)' : '') + '"><div class="stat"><span class="ic" style="background:var(--redbg);color:var(--red)">' + IC('out') + '</span><div><div class="t">آجل علينا</div><div class="v num">' + fmt(C.payTotal) + '</div></div></div></a></div>';
-  h += '<div class="tabs"><a href="#/debts/recv" class="' + (kind === 'recv' ? 'on' : '') + '">لينا (زباين)</a><a href="#/debts/pay" class="' + (kind === 'pay' ? 'on' : '') + '">علينا (موردين وشركات)</a></div>';
+  h += '<div class="tabs"><a href="#/debts/recv" class="' + (kind === 'recv' ? 'on' : '') + '">لينا (زباين)</a><a href="#/debts/pay" class="' + (kind === 'pay' ? 'on' : '') + '">علينا (تجار وموردين)</a></div>';
   var ps = C.people.filter(function(p){ return p.kind === kind; }).sort(function(a, b){ return b.balance - a.balance; });
+  var TRD = kind === 'pay' ? traderIds() : {};
   if (!ps.length) return h + empty('users', 'مفيش أسماء هنا لسه', kind === 'recv' ? 'لما حد ياخد حاجة آجل هيظهر هنا.' : 'لما تاخد بضاعة أو رصيد آجل هيظهر هنا.', '<button class="btn sec" style="margin-top:14px" onclick="A.debtAddSheet(\'' + kind + '\')">' + IC('plus') + 'إضافة اسم</button>');
   h += '<div class="list">';
-  ps.forEach(function(p){ h += '<div class="item" onclick="location.hash=\'#/person/' + p.id + '\'"><div class="av' + (p.balance > 0 ? (kind === 'recv' ? ' in' : ' out') : ' neu') + '">' + esc((p.name || '؟').trim().charAt(0)) + '</div><div class="main"><div class="ttl">' + esc(p.name) + '</div><div class="sub">' + (p.note ? esc(p.note) : (p.balance > 0 ? (kind === 'recv' ? 'عليه فلوس' : 'ليه فلوس') : 'خالص')) + '</div></div><div class="amt">' + N(p.balance, p.balance > 0 ? (kind === 'recv' ? 'pos' : 'neg') : '') + '</div><span class="go">' + IC('left') + '</span></div>'; });
+  ps.forEach(function(p){ h += '<div class="item" onclick="location.hash=\'#/person/' + p.id + '\'"><div class="av' + (p.balance > 0 ? (kind === 'recv' ? ' in' : ' out') : ' neu') + '">' + esc((p.name || '؟').trim().charAt(0)) + '</div><div class="main"><div class="ttl">' + esc(p.name) + (TRD[p.id] ? ' <span class="badge b-amb">تاجر رصيد</span>' : '') + '</div><div class="sub">' + (p.note ? esc(p.note) : (p.balance > 0 ? (kind === 'recv' ? 'عليه فلوس' : 'ليه فلوس') : 'خالص')) + '</div></div><div class="amt">' + N(p.balance, p.balance > 0 ? (kind === 'recv' ? 'pos' : 'neg') : '') + '</div><span class="go">' + IC('left') + '</span></div>'; });
   return h + '</div>';
 }
 function scrPerson(id){
@@ -1328,7 +1344,7 @@ function scrMore(){
   h += '<div class="item" onclick="A.backup()" style="--c:var(--grn)"><div class="av">' + IC('shield') + '</div><div class="main"><div class="ttl">اعمل نسخة احتياطية</div><div class="sub">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleDateString('ar-EG') : 'لسه ماعملتش نسخة') + '</div></div>' + (nb ? '<span class="badge b-amb">مهم</span>' : '') + '<span class="go">' + IC('left') + '</span></div>';
   h += moreItem('#/snaps', 'النسخ التلقائية', 'الموبايل بيحفظ نسخة كل يوم وقبل أي مسح', '', 'clock', 'var(--c-superpay)');
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.3</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.4</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1357,7 +1373,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.3</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.4</div>';
   return h;
 }
 function scrSnaps(){
@@ -1464,20 +1480,26 @@ var A = {
     TU = {src: ts ? 'safe' : 'credit'};
     var h = '<h2>تزويد رصيد مكنة</h2><div class="mut">الرصيد اللي اتضاف للمكنة أثناء الشفت</div>';
     h += '<label>المكنة</label><select id="tu-drawer">' + mach.map(function(x){ return '<option value="' + x.id + '"' + (x.id === drawer ? ' selected' : '') + '>' + x.name + '</option>'; }).join('') + '</select>';
-    h += '<label>الرصيد جه منين؟</label><div class="tabs" id="tu-src" style="margin-bottom:0">' + (ts ? '<button type="button" data-s="safe" onclick="A.tuSrc(\'safe\')">' + IC('vault') + ' من الخزنة</button>' : '') + (tc ? '<button type="button" data-s="credit" onclick="A.tuSrc(\'credit\')">' + IC('users') + ' آجل (علينا)</button>' : '') + '</div>';
+    h += '<label>الرصيد جه منين؟</label><div class="tabs" id="tu-src" style="margin-bottom:0">' + (ts ? '<button type="button" data-s="safe" onclick="A.tuSrc(\'safe\')">' + IC('vault') + ' من الخزنة</button>' : '') + (tc ? '<button type="button" data-s="credit" onclick="A.tuSrc(\'credit\')">' + IC('users') + ' آجل (للتاجر)</button>' : '') + '</div>';
     h += '<label>المبلغ</label>' + numInput('tu-amt', null);
-    h += '<div id="tu-p-w"><label>اسم الشركة أو المورد (هيتضاف لآجل علينا)</label><input id="tu-p" list="dl-tu" autocomplete="off"><datalist id="dl-tu">' + S.people.filter(function(x){ return x.kind === 'pay'; }).map(function(x){ return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist></div>';
+    var tr = traders();
+    h += '<div id="tu-p-w"><label>اسم التاجر (هيتضاف لآجل علينا)</label>' + (tr.length ? '<div class="tr-chips" id="tr-chips">' + tr.slice(0, 8).map(function(x){ return '<button type="button" data-n="' + esc(x.name) + '" onclick="A.tuPick(this)">' + IC('user') + esc(x.name) + (x.balance ? ' <span class="num">' + fmt(x.balance) + '</span>' : '') + '</button>'; }).join('') + '</div>' : '') + '<input id="tu-p" list="dl-tu" autocomplete="off" placeholder="' + (tr.length ? 'اختار من فوق أو اكتب اسم تاجر جديد' : 'اكتب اسم التاجر') + '" oninput="A.tuPick()"><datalist id="dl-tu">' + S.people.filter(function(x){ return x.kind === 'pay'; }).map(function(x){ return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist></div>';
     h += '<label>تفاصيل (اختياري)</label><input id="tu-x">';
     h += '<div class="notice n-info" id="tu-hint" style="margin-top:12px"></div>';
     h += '<button class="btn" onclick="A.topupSave()">' + IC('check') + 'حفظ التزويد</button><button class="btn ghost" onclick="closeSheet()">إلغاء</button>';
     openSheet(h); A.tuSrc(TU.src);
     setTimeout(function(){ var f = $('#tu-amt'); if (f) f.focus(); }, 50);
   },
+  tuPick: function(b){
+    if (b) $('#tu-p').value = b.getAttribute('data-n');
+    var v = $('#tu-p').value.trim();
+    document.querySelectorAll('#tr-chips button').forEach(function(x){ x.classList.toggle('on', x.getAttribute('data-n') === v); });
+  },
   tuSrc: function(k){
     TU.src = k;
     document.querySelectorAll('#tu-src button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-s') === k); });
     $('#tu-p-w').style.display = k === 'credit' ? '' : 'none';
-    $('#tu-hint').innerHTML = IC('alert') + '<div>' + (k === 'safe' ? 'المبلغ هيتخصم من الخزنة ويتزوّد على رصيد المكنة المتوقع.' : 'المبلغ هيتزوّد على رصيد المكنة ويتسجّل آجل علينا للاسم ده. الخزنة مش هتتأثر.') + '</div>';
+    $('#tu-hint').innerHTML = IC('alert') + '<div>' + (k === 'safe' ? 'المبلغ هيتخصم من الخزنة ويتزوّد على رصيد المكنة المتوقع.' : 'المبلغ هيتزوّد على رصيد المكنة ويتسجّل آجل علينا للتاجر ده. الخزنة مش هتتأثر.') + '</div>';
   },
   topupSave: function(){
     var t = tuType(TU.src); if (!t) return;
@@ -1487,7 +1509,7 @@ var A = {
     if (m > 1000000 && !confirm('المبلغ ده كبير أوي (أكتر من مليون). متأكد إنه مظبوط؟')) return;
     if (E.allowedDrawers(t).indexOf(dr) < 0) { alert('نوع "' + t.name + '" مش متاح للمكنة دي. عدّله من الإعدادات > أنواع العمليات.'); return; }
     var pid = null;
-    if (t.effect === 'pay_add') { var nm = $('#tu-p').value.trim(); if (!nm) { alert('اكتب اسم الشركة أو المورد.'); return; } pid = findOrCreatePerson(nm, 'pay'); persist(); }
+    if (t.effect === 'pay_add') { var nm = $('#tu-p').value.trim(); if (!nm) { alert('اكتب اسم التاجر.'); return; } pid = findOrCreatePerson(nm, 'pay'); persist(); }
     D.ops.push({id: uid(), type: t.id, drawer: dr, m: m, d: null, details: $('#tu-x').value.trim(), personId: pid});
     LAST.drawer = dr;
     saveDraft(); closeSheet(); liveShiftNow(); toast('اتسجّل تزويد ' + fmt(m) + ' على ' + dn(dr));
@@ -1504,7 +1526,7 @@ var A = {
     $('#op-p-w').style.display = needP ? '' : 'none';
     if (needP) {
       var k = t.effect === 'recv_add' ? 'recv' : 'pay';
-      $('#op-p-l').textContent = k === 'recv' ? 'الاسم (هيتضاف لآجل لينا)' : 'الاسم (هيتضاف لآجل علينا)';
+      $('#op-p-l').textContent = k === 'recv' ? 'الاسم (هيتضاف لآجل لينا)' : (t.m > 0 && !t.d ? 'اسم التاجر (هيتضاف لآجل علينا)' : 'الاسم (هيتضاف لآجل علينا)');
       $('#dl-op').innerHTML = S.people.filter(function(p){ return p.kind === k; }).map(function(p){ return '<option value="' + esc(p.name) + '">'; }).join('');
     }
     var hint = [];
