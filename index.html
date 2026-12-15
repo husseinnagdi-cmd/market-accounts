@@ -79,6 +79,32 @@ nav.bottom a.fab svg.i{width:30px;height:30px;stroke-width:2.6}
 .hero .chip{background:rgba(255,255,255,.16);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:700}
 .hscroll{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px 16px;padding:2px 16px 8px;scrollbar-width:none}
 .hscroll::-webkit-scrollbar{display:none}
+.worth{display:block;width:100%;text-align:right;font:inherit;color:inherit;cursor:pointer;border:1px solid var(--bd);position:relative;overflow:hidden;margin-bottom:16px}
+.worth:before{content:'';position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,var(--pri),var(--acc))}
+.w-t{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;color:var(--mut)}
+.w-t svg.i{width:20px;height:20px;color:var(--pri)}
+.w-more{margin-inline-start:auto;font-size:12px;font-weight:700;color:var(--pri);display:flex;align-items:center;gap:2px}
+.w-more svg.i{width:14px;height:14px}
+.w-v{font-size:34px;font-weight:900;line-height:1.25;margin:4px 0 10px}
+.w-v small{font-size:15px;font-weight:700;color:var(--mut);margin-inline-start:6px}
+.w-split{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.w-split div{background:var(--card2);border-radius:14px;padding:9px 11px}
+.w-split span{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mut);font-weight:700}
+.w-split span svg.i{width:15px;height:15px}
+.w-split b{font-size:18px;font-weight:900;display:block}
+.w-net{display:flex;justify-content:space-between;align-items:baseline;margin-top:10px;padding-top:9px;border-top:1px dashed var(--bd);font-size:13px;color:var(--mut);font-weight:700}
+.w-net b{font-size:16px;color:var(--txt)}
+.worth .neg,.w-sec .neg{color:var(--red)!important}
+.w-sec{background:var(--card2);border-radius:16px;padding:10px 12px;margin:12px 0}
+.w-sh{display:flex;align-items:center;gap:6px;font-weight:800;padding-bottom:6px;border-bottom:1px solid var(--bd);margin-bottom:4px}
+.w-sh svg.i{width:18px;height:18px;color:var(--pri)}
+.w-sh b{margin-inline-start:auto}
+.w-row{display:flex;justify-content:space-between;padding:5px 0;font-size:14px}
+.w-row span{color:var(--mut)}
+.w-row b{font-weight:800}
+.w-final{border-top:1px solid var(--bd);margin-top:4px;padding-top:8px;font-size:16px}
+.w-final span{color:var(--txt);font-weight:800}
+.w-final b{font-size:19px;font-weight:900}
 .svc-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
 .svc{background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:12px;box-shadow:var(--sh);color:inherit;text-decoration:none;position:relative;overflow:hidden;display:block}
 .svc:after{content:'';position:absolute;inset:auto 0 0 0;height:3px;background:var(--c);opacity:.9}
@@ -1382,6 +1408,7 @@ function scrHome(){
   h += '<div class="s">' + (Math.abs(wk) > 0.004 ? (wk > 0 ? 'زاد ' : 'قلّ ') + '<span class="num">' + fmt(Math.abs(wk)) + '</span> في آخر 7 أيام' : 'ثابت في آخر 7 أيام') + '</div>';
   h += '<div class="spark">' + lineChart(sb, null, {h: 54, bare: true, color: '#ffffff'}) + '</div>';
   h += '<div class="chips"><span class="chip">آجل لينا <span class="num">' + fmt(C.recvTotal) + '</span></span><span class="chip">آجل علينا <span class="num">' + fmt(C.payTotal) + '</span></span></div></a>';
+  h += worthCard(c);
   h += homeBalances(c);
   if (todo.length) h += '<div class="card todo"><h3>' + IC('alert') + 'محتاج منك</h3>' + todo.map(function(x){ return '<div class="todo-i">' + x + '</div>'; }).join('') + '</div>';
   h += '<div class="qa"><a href="#/shift/new"><span class="ic">' + IC('receipt') + '</span>تقفيل شفت</a><button onclick="A.txSheet(\'safe\')"><span class="ic">' + IC('vault') + '</span>حركة خزنة</button><button onclick="A.debtAddSheet(\'recv\')"><span class="ic">' + IC('users') + '</span>آجل</button><a href="#/reports"><span class="ic">' + IC('chart') + '</span>التقارير</a></div>';
@@ -1420,6 +1447,35 @@ function svcCard(id, rows, href, sub){
   h += '<div class="svc-h">' + brandLogo(id) + '<div class="svc-n">' + BRAND[id].name + (sub ? '<small>' + sub + '</small>' : '') + '</div></div>';
   rows.forEach(function(r){ h += '<div class="svc-r' + (r[2] ? ' big' : '') + '"><span>' + r[0] + '</span><b class="num' + (r[1] < 0 ? ' neg' : '') + '">' + fmt(r[1]) + '</b></div>'; });
   return h + '</' + tag + '>';
+}
+function worthCalc(c){
+  c = c || C.current;
+  var cash = [['الخزنة', C.safe.balance]], dig = [];
+  E.DRAWERS.forEach(function(d){ cash.push(['درج ' + d.name + (d.id === 'cashier' ? ' (الفكّة)' : ''), c.drawer[d.id] || 0]); });
+  ['fawry', 'momken', 'superpay'].forEach(function(m){ dig.push(['رصيد مكنة ' + dn(m), c.bal[m] || 0]); });
+  dig.push(['محفظة فودافون كاش', c.bal.vodafone || 0]);
+  dig.push(['انستا باي', C.insta.balance || 0]);
+  var sum = function(a){ return a.reduce(function(t, r){ return t + r[1]; }, 0); };
+  var w = {cash: cash, dig: dig, cashT: sum(cash), digT: sum(dig), recv: C.recvTotal || 0, pay: C.payTotal || 0};
+  w.total = w.cashT + w.digT; w.net = w.total + w.recv - w.pay;
+  return w;
+}
+function worthCard(c){
+  var w = worthCalc(c);
+  var h = '<button class="card worth" onclick="worthSheet()"><div class="w-t">' + IC('wallet') + 'إجمالي اللي نملكه<span class="w-more">التفاصيل ' + IC('left') + '</span></div>';
+  h += '<div class="w-v"><span class="num' + (w.total < 0 ? ' neg' : '') + '">' + fmt(w.total) + '</span><small>ج</small></div>';
+  h += '<div class="w-split"><div><span>' + IC('cash') + 'كاش</span><b class="num">' + fmt(w.cashT) + '</b></div><div><span>' + IC('card') + 'أرصدة</span><b class="num">' + fmt(w.digT) + '</b></div></div>';
+  h += '<div class="w-net"><span>الصافي بعد الآجل</span><b class="num' + (w.net < 0 ? ' neg' : '') + '">' + fmt(w.net) + '</b></div></button>';
+  return h;
+}
+function worthSheet(){
+  var w = worthCalc(), row = function(r){ return '<div class="w-row"><span>' + esc(r[0]) + '</span><b class="num' + (r[1] < 0 ? ' neg' : '') + '">' + fmt(r[1]) + '</b></div>'; };
+  var h = '<h2>إجمالي اللي نملكه</h2><div class="mut">الأرقام دي من آخر شفت متسجّل ومن حركات الخزنة وانستا باي.</div>';
+  h += '<div class="w-sec"><div class="w-sh">' + IC('cash') + 'الكاش<b class="num">' + fmt(w.cashT) + '</b></div>' + w.cash.map(row).join('') + '</div>';
+  h += '<div class="w-sec"><div class="w-sh">' + IC('card') + 'الأرصدة<b class="num">' + fmt(w.digT) + '</b></div>' + w.dig.map(row).join('') + '</div>';
+  h += '<div class="w-sec w-tot">' + row(['الإجمالي (كاش + أرصدة)', w.total]) + row(['+ آجل لينا', w.recv]) + row(['− آجل علينا', -w.pay]) + '<div class="w-row w-final"><span>الصافي بعد الآجل</span><b class="num' + (w.net < 0 ? ' neg' : '') + '">' + fmt(w.net) + '</b></div></div>';
+  h += '<button class="btn sec" onclick="closeSheet()">تمام</button>';
+  openSheet(h);
 }
 function homeBalances(c){
   var h = '<div class="sec-title">الأرصدة دلوقتي</div><div class="svc-grid">';
@@ -1805,7 +1861,7 @@ function scrMore(){
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
   h += '</div><div class="sec-title">للطوارئ</div><div class="list menu">';
   h += moreItem('#/recon', 'تسوية شاملة', 'لما الحسابات تتلغبط جامد بس' + ((C.recons || []).length ? ' · ' + C.recons.length + ' قبل كده' : ''), '', 'scale', 'var(--red)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 2.0</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 2.1</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1834,7 +1890,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 2.0</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 2.1</div>';
   return h;
 }
 function scrSnaps(){
