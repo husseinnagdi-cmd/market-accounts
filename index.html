@@ -189,7 +189,20 @@ body.wiz main{padding-bottom:110px}
 .sw{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:14px;margin-top:8px;font-size:14px;line-height:1.65}
 .sw svg{flex:none;width:18px;height:18px;margin-top:3px}
 .sw b{display:block;font-weight:800}
-.sw span{display:block;color:var(--tx);opacity:.8;font-weight:600}
+.sw span{display:block;color:var(--txt);opacity:.8;font-weight:600}
+.pa-q{border:1.5px solid var(--amb);background:var(--ambbg);border-radius:16px;padding:12px 14px;margin-top:10px}
+.pa-q.done{border-color:var(--bd);background:var(--card2)}
+.pa-q b{display:block;margin:2px 0 4px}
+.pa-raw{font-size:13px;color:var(--mut);word-break:break-word}
+.pa-mem{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--grn);font-weight:700}
+.pa-mem svg{width:14px;height:14px}
+.pa-opts{margin-top:6px}
+.pa-opts button{text-align:start;white-space:normal}
+.pa-tbl{border:1px solid var(--bd);border-radius:16px;overflow:hidden}
+.pa-r{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-bottom:1px solid var(--bd);font-size:14px;line-height:1.7}
+.pa-r:last-child{border-bottom:0}
+.pa-r b{flex:none;min-width:84px}
+.pa-dot{flex:none;width:9px;height:9px;border-radius:50%;margin-top:9px}
 .sw-red{background:var(--redbg);color:var(--red)}
 .sw-amb{background:var(--ambbg);color:var(--amb)}
 .sw-ok{background:var(--grnbg);color:var(--grn)}
@@ -1010,7 +1023,7 @@ function opChecks(op, others){
   }
   if (t.cat === 'expense' && t.d !== 0 && !String(op.details || '').trim()) wAdd(w, 'amb', 'مصروف من الدرج من غير بيان.', 'اكتب في "تفاصيل" الفلوس اتصرفت في إيه.');
   if (others && (m || d)) {
-    var dup = others.some(function(o){ return o.id !== op.id && o.type === op.type && o.drawer === op.drawer && E.n(o.m) === m && E.n(o.d) === d; });
+    var dup = Math.max(Math.abs(m), Math.abs(d)) >= 200 && others.some(function(o){ return o.id !== op.id && o.type === op.type && o.drawer === op.drawer && E.n(o.m) === m && E.n(o.d) === d; });
     if (dup) wAdd(w, 'amb', 'فيه عملية تانية بنفس النوع والمبلغ بالظبط في الشفت ده.', 'اتأكد إنك مش مسجّلها مرتين. لو هما عمليتين فعلًا سيبها.');
   }
   return w;
@@ -1115,6 +1128,181 @@ function patternAlerts(){
   if (neg.length >= 2) add('تسوية جرد الخزنة طلعت بالسالب ' + neg.length + ' مرات في آخر 60 يوم (إجمالي ' + fmt(E.r2(-neg.reduce(function(x, r){ return x + r.countDiff; }, 0))) + ' ج).', '#/safe');
   return (PAT = out);
 }
+// ================== لصق الشفت المكتوب ==================
+// بيقرا الشفت زي ما بيتكتب في الشات (الصيغة القديمة والجديدة)، ويطلّع معاينة.
+// أي سطر معناه مش واضح بيتعلّم ويتسأل عنه، والاختيار بيتفتكر للمرة الجاية.
+var PASTE = {text: '', P: null, picks: {}};
+function nz(s){ return String(s || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي'); }
+function pasteClean(s){
+  s = String(s || '').replace(/[٠-٩]/g, function(c){ return String(c.charCodeAt(0) - 1632); }).replace(/[۰-۹]/g, function(c){ return String(c.charCodeAt(0) - 1776); });
+  s = s.replace(/[ً-ٰٟـ‌-‏‪-‮️]/g, '').replace(/[☀-➿]/g, '').replace(/[\ud800-\udfff]/g, '');
+  s = s.replace(/(\d),(\d{3})(?!\d)/g, '$1$2').replace(/٫/g, '.');
+  s = s.replace(/(\d)([^\d\s.,\-:)(\/])/g, '$1 $2').replace(/([^\d\s.,\-:(\/])(\d)/g, '$1 $2');
+  return s.replace(/[ \t]+/g, ' ').trim();
+}
+var PASTE_SEC = [[/كاشير/, 'cashier'], [/فوري/, 'fawry'], [/ممكن/, 'momken'], [/سوبر ?باي/, 'superpay'], [/فودافون|كاش/, 'vodafone'], [/مكنه|ماكينه/, '?']];
+function pasteSecOf(L){ for (var i = 0; i < PASTE_SEC.length; i++) if (PASTE_SEC[i][0].test(L)) return PASTE_SEC[i][1]; return null; }
+function parseShiftText(text){
+  var P = {employee: '', date: '', cashier: {}, secs: {}, ops: [], shorts: [], ambs: {}, notes: [], order: []};
+  var sec = null;
+  function amb(key, raw, q, opts){ if (!P.ambs[key]) { P.ambs[key] = {key: key, raw: raw, q: q, opts: opts}; P.order.push(key); } return key; }
+  function S_(k){ return P.secs[k] || (P.secs[k] = {}); }
+  function machKey(raw, L){ var w = (L.match(/(ال)?(مكنه|ماكينه)/) || ['المكنه'])[0], wd = (raw.match(/(ال)?(مكنة|مكنه|ماكينة|ماكينه)/) || [w])[0]; var k = 'mach:' + w.replace(/^ال/, ''); amb(k, raw, 'كلمة "' + wd + '" تقصد بيها أنهي مكنة؟', [{v: 'fawry', l: 'فوري'}, {v: 'momken', l: 'ممكن'}, {v: 'superpay', l: 'سوبر باي'}]); return '?' + k; }
+  String(text || '').split(/\r?\n/).forEach(function(raw0){
+    var raw = raw0.trim(); if (!raw || /^[.\-_=*•\s]+$/.test(raw)) return;
+    var o = pasteClean(raw), L = nz(o);
+    if (!o) return;
+    // التاريخ
+    var dm = o.match(/(?:^|[^\d])(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?:\s*[\/\-.]\s*(\d{2,4}))?(?!\d)/);
+    var onlyDate = dm && o.replace(dm[0], '').replace(/[\s()\-:]/g, '') === '';
+    if (dm && (onlyDate || /تاريخ|يوم/.test(L))) {
+      var a = +dm[1], b = +dm[2], dd, mm;
+      if (a > 12) { dd = a; mm = b; } else if (b > 12) { mm = a; dd = b; } else { dd = a; mm = b; }
+      var t = today(), y = dm[3] ? (+dm[3] < 100 ? 2000 + (+dm[3]) : +dm[3]) : +t.slice(0, 4);
+      if (!dm[3] && mm > +t.slice(5, 7)) y--;
+      if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) { P.date = y + '-' + (mm < 10 ? '0' : '') + mm + '-' + (dd < 10 ? '0' : '') + dd; P.dateRaw = raw; }
+      if (onlyDate) return;
+    }
+    // اسم الموظف
+    if (/^(تقفيل\s*)?(شيفت|شفت)/.test(L) && !/\d/.test(o.replace(dm ? dm[0] : '', ''))) {
+      var nm = (o.match(/\(([^)]+)\)/) || [])[1] || o.replace(/^(تقفيل\s*)?(شيفت|شفت)\s*[:\-]?\s*/, '');
+      nm = nm.replace(/[():\-]/g, ' ').replace(/\s+/g, ' ').trim(); if (nm) P.employee = nm; return;
+    }
+    var body = o.replace(/^\s*(?:-\s*\d{1,2}\s+|\d{1,2}\s*[-–.)]\s+)/, ''), B = nz(body);
+    var hasNum = /\d/.test(body);
+    // عنوان قسم
+    if (!hasNum) {
+      var hs = pasteSecOf(B);
+      if (hs && !/للمالك|للخزنه|العمليات/.test(B)) { sec = hs === '?' ? (sec && sec.indexOf('?') === 0 ? sec : machKey(raw, B)) : hs; return; }
+    }
+    var mDr = B.match(/^(درج|رصيد)\s+(\S+(?:\s+(?:باي|كاش))?)/);
+    if (mDr && hasNum) { var hs2 = pasteSecOf(mDr[2]); if (hs2) sec = hs2 === '?' ? machKey(raw, mDr[2]) : hs2; }
+    var nums = [], re = /\d+(?:\.\d+)?/g, mt;
+    while ((mt = re.exec(body))) nums.push({v: +mt[0], i: mt.index, end: mt.index + mt[0].length, neg: body.charAt(mt.index + mt[0].length) === '-' || body.charAt(mt.index - 1) === '-'});
+    var n0 = nums.length ? nums[0].v : null;
+    if (nums.length && nums[0].neg && /رصيد/.test(B)) P.notes.push('الرقم ' + nums[0].v + ' مكتوب جنبه علامة سالب ("' + raw + '")، فاعتبرته ' + fmt(nums[0].v) + '. لو الرصيد فعلًا بالسالب صلّحه في الشفت.');
+    // سطور الخانات
+    var C_ = P.cashier;
+    if (/^(المتوقع|متوقع)/.test(B)) { if (n0 !== null) { C_.expected = n0; C_.expRaw = raw; } return; }
+    if (/^(السيستم|سيستم|النظام)/.test(B)) { if (n0 !== null) { C_.expected = n0; C_.expRaw = raw; C_.expKey = amb('sys', raw, 'رقم "السيستم" ده إيه بالظبط؟', [{v: 'total', l: 'المفروض يبقى في الدرج كله (بالفكّة)'}, {v: 'sales', l: 'مبيعات الشفت بس (من غير الفكّة)'}]); } return; }
+    if (/^(العجز|عجز)/.test(B)) { C_.short = n0; return; }
+    if (/^(الزياده|زياده)/.test(B)) { C_.over = n0; return; }
+    if (/^منهم/.test(B) && n0 !== null) {
+      var who = ((body.match(/\(([^)]+)\)/) || [])[1] || body.replace(/^منهم|\d+(\.\d+)?|[()]/g, '')).trim();
+      var k = 'short:' + nz(who || 'بدون');
+      P.shorts.push({amt: n0, name: who, amb: amb(k, raw, 'من العجز ' + fmt(n0) + (who ? ' (' + who + ')' : '') + '. يعني إيه؟', [{v: 'exp', l: 'اتصرفوا من الدرج' + (who ? ' (' + who + ')' : '') + ': سجّلهم مصروف'}, {v: 'none', l: 'سيبهم جزء من العجز'}])});
+      return;
+    }
+    if (/^بعد التوريد/.test(B) || (/^(الحالي|حالي)/.test(B) && C_.fltSeen && (sec === 'cashier'))) { C_.after = n0; return; }
+    if (/^توريد\s*$/.test(B.replace(/\d+(\.\d+)?/g, '').trim()) && sec === 'cashier') { C_.fltSeen = true; C_.floatStated = n0; return; }
+    if (/^(للمالك|للخزنه|توريد للخزنه|للصاحب)/.test(B)) { if (sec) { S_(sec).owner = n0; S_(sec).ownerRaw = raw; } return; }
+    if (/^(الحالي|حالي|الدرج|درج|الفعلي)/.test(B) && nums.length === 1 && !/دخل|خرج/.test(B)) { if (sec) S_(sec).drawer = n0; else P.notes.push('مش عارف السطر ده تبع أنهي درج: "' + raw + '"، فاتجاهل.'); return; }
+    if (/^(الرصيد|رصيد)/.test(B) && nums.length === 1) { if (sec) S_(sec).bal = n0; else P.notes.push('مش عارف السطر ده تبع أنهي مكنة: "' + raw + '"، فاتجاهل.'); return; }
+    if (/^تفاصيل/.test(B) && !hasNum) return;
+    var opTxt = body, OB = B;
+    if (/^العمليات/.test(B)) { opTxt = body.replace(/^[^:]*:?/, '').trim(); OB = nz(opTxt); if (!opTxt || /^0+$/.test(opTxt)) return; nums = []; re.lastIndex = 0; while ((mt = re.exec(opTxt))) nums.push({v: +mt[0], i: mt.index}); }
+    if (!nums.length) return;
+    if (!sec) { P.notes.push('مش عارف السطر ده تبع أنهي درج: "' + raw + '"، فاتجاهل. ضيفه بإيدك لو محتاجه.'); return; }
+    // سطر عملية
+    var paren = (opTxt.match(/\(([^)]+)\)/) || [])[1], tabM = opTxt.match(/(?:تبع|على حساب|علي حساب|لحساب)\s+([^\d()]+)/);
+    var person = tabM ? tabM[1].trim() : null; paren = paren ? paren.trim() : null;
+    var label = opTxt.replace(/\([^)]*\)/g, '').replace(/(?:تبع|على حساب|علي حساب|لحساب)\s+[^\d()]+/, '').replace(/\d+(\.\d+)?/g, '').replace(/\s+/g, ' ').replace(/^(عمليه|عملية|تم)\s+/, '').replace(/\s*(?:و?دخل|و?دخول|و?خرج|خارج)(?:\s+(?:من\s+)?(?:ال)?درج)?\s*$/, '').replace(/\s+(?:ال)?درج\s*$/, '').replace(/\s+(?:من|في|و)\s*$/, '').trim().slice(0, 40);
+    function after(word){ var w = OB.search(word); if (w < 0) return null; for (var i = 0; i < nums.length; i++) if (nums[i].i > w) return nums[i].v; return null; }
+    var m = nums[0].v, dIn = after(/دخل|دخول|داخل|استلمت الدرج/), dOut = after(/خرج|طلع|دفعت|اتدفع/);
+    var op = {sec: sec, raw: raw, label: label, m: m, d: null, kind: null, name: paren || person || ''};
+    var vf = sec === 'vodafone';
+    if (vf && /تحويل|ارسال|بعت|تحويله/.test(OB) && !/استلام|استلمت/.test(OB)) { op.kind = 'send'; op.d = dIn !== null ? dIn : (nums[1] ? nums[1].v : null); }
+    else if (vf && /استلام|استقبال|استلمت/.test(OB)) {
+      if (nums.length >= 2 && /توريد/.test(OB)) { op.kind = 'amb'; op.d = nums[1].v; op.amb = amb('vfrecv2', raw, 'استلام ' + fmt(m) + ' و' + fmt(nums[1].v) + ' من الدرج. يعني إيه؟', [{v: 'wd', l: 'سحب: المحفظة استلمت ' + fmt(m) + ' والدرج دفع ' + fmt(nums[1].v)}, {v: 'sale', l: 'بيع بضاعة بتحويل ' + fmt(m) + ' بس'}]); }
+      else if (nums.length >= 2) { op.kind = 'withdraw'; op.d = dOut !== null ? dOut : nums[1].v; }
+      else if (/بضاع|مشتريات|شراء/.test(OB)) op.kind = 'vfsale';
+      else { op.kind = 'amb'; op.amb = amb('recv1', raw, 'استلام ' + fmt(m) + ' على المحفظة من غير مبلغ للدرج. يعني إيه؟', [{v: 'sale', l: 'زبون دفع تمن بضاعة بالتحويل'}, {v: 'wd', l: 'سحب: الدرج دفع نفس المبلغ'}]); }
+    }
+    else if (/سحب|خرج/.test(OB)) { op.kind = 'withdraw'; op.d = dOut !== null ? dOut : (nums[1] ? nums[1].v : null); if (op.d === null) { op.kind = 'amb'; op.amb = amb('wdNoD', raw, 'سحب ' + fmt(m) + ' من غير ما يتكتب الدرج دفع كام.', [{v: 'same', l: 'الدرج دفع نفس المبلغ'}, {v: 'skip', l: 'تجاهل السطر'}]); } }
+    else if (sec === 'cashier') {
+      if (/بضاع/.test(OB)) { op.kind = 'drawerGoods'; op.d = m; op.m = null; }
+      else if (/مصروف|مصاريف|اكل|شاي|مواصلات/.test(OB)) { op.kind = 'drawerExp'; op.d = m; op.m = null; }
+      else { op.kind = 'amb'; op.amb = amb('cash:' + nz(label), raw, 'السطر ده في درج الكاشير: "' + raw + '". يعني إيه؟', [{v: 'exp', l: 'مصروف من الدرج'}, {v: 'goods', l: 'بضاعة من الدرج'}, {v: 'skip', l: 'تجاهل السطر'}]); }
+    }
+    else if (/عائد|يومي/.test(OB)) op.kind = 'daily';
+    else if (/مصروف|مصاريف/.test(OB)) op.kind = 'machineExp';
+    else {
+      op.kind = 'charge'; op.d = dIn !== null ? dIn : (nums[1] ? nums[1].v : null);
+      if (op.d === null) {
+        if (person) { op.kind = 'amb'; op.amb = amb('tab:' + nz(person), raw, fmt(m) + ' "تبع ' + person + '" من غير فلوس دخلت الدرج. يعني إيه؟', [{v: 'acct', l: 'على حساب ' + person + ' (آجل لينا)'}, {v: 'mexp', l: 'مصروف المحل من رصيد المكنة'}, {v: 'same', l: 'الدرج استلم نفس المبلغ'}]); }
+        else { op.kind = 'amb'; op.amb = amb('noD', raw, label + ' ' + fmt(m) + ' من غير ما يتكتب الدرج استلم كام.', [{v: 'same', l: 'الدرج استلم نفس المبلغ'}, {v: 'mexp', l: 'مصروف المحل من رصيد المكنة'}, {v: 'skip', l: 'تجاهل السطر'}]); }
+      }
+    }
+    if (paren && op.kind === 'withdraw') op.amb2 = amb('paren:' + nz(paren), raw, '"(' + paren + ')" في سطر السحب ده معناها إيه؟', [{v: 'note', l: 'سحب عادي، والاسم ملاحظة'}, {v: 'exp', l: 'مصروف من الدرج (' + paren + ')، مش سحب'}]);
+    else if (paren && op.kind !== 'amb') P.notes.push('حطيت "' + paren + '" ملاحظة على عملية: ' + raw);
+    P.ops.push(op);
+  });
+  return P;
+}
+function pasteUnresolved(P, picks){ return P.order.filter(function(k){ return !picks[k]; }); }
+// بيبني مسودة شفت من اللي اتقرا. الأسطر اللي لسه متختارش معناها بتتشال من الحساب.
+function pasteBuild(P, picks){
+  var dr = newDraft(), notes = [], checks = [];
+  if (P.employee) dr.employee = P.employee;
+  if (P.date) dr.date = P.date;
+  dr.note = 'اتسجّل من نص ملصوق';
+  function res(sec){ return sec && sec.charAt(0) === '?' ? (picks[sec.slice(1)] || null) : sec; }
+  Object.keys(P.secs).forEach(function(k){
+    var id = res(k), x = P.secs[k]; if (!id || !dr.actual[id]) return;
+    if (x.drawer !== undefined && x.drawer !== null) dr.actual[id].drawer = x.drawer;
+    if (x.bal !== undefined && x.bal !== null && E.DRAWER_BY_ID[id].hasBal) dr.actual[id].bal = x.bal;
+    if (id === 'vodafone') {
+      if (x.owner === null || x.owner === undefined) { if (x.ownerRaw) notes.push('خانة "للخزنة" في فودافون كاش فاضية، فدرج فودافون هيفضل في الدرج ومش هيتورّد.'); }
+      else if (Math.abs(x.owner - (x.drawer || 0)) < 0.01 && x.owner > 0) dr.vfDeposited = true;
+      else notes.push('مكتوب للخزنة ' + fmt(x.owner) + ' من فودافون كاش، والتطبيق بيورّد الدرج كله أو مفيش. اختار من خطوة فودافون كاش.');
+    } else if (x.owner !== null && x.owner !== undefined && Math.abs(x.owner - (x.drawer || 0)) > 0.01) notes.push('مكتوب للمالك ' + fmt(x.owner) + ' من ' + dn(id) + '، والتطبيق بيورّد درج المكنة كله (' + fmt(x.drawer || 0) + ').');
+  });
+  P.ops.forEach(function(op){
+    var id = res(op.sec); if (!id) return;
+    var pick = op.amb ? picks[op.amb] : null, p2 = op.amb2 ? picks[op.amb2] : null;
+    if (op.amb && !pick) return;
+    var o = {id: uid(), type: op.kind, drawer: id, m: op.m, d: op.d, details: (op.label + (op.name ? ' — ' + op.name : '')).trim(), personId: null};
+    if (op.kind === 'amb') {
+      var a = op.amb.split(':')[0];
+      if (pick === 'skip') return;
+      if (a === 'vfrecv2') { if (pick === 'wd') o.type = 'withdraw'; else { o.type = 'vfsale'; o.d = null; } }
+      else if (a === 'recv1') { if (pick === 'wd') { o.type = 'withdraw'; o.d = o.m; } else o.type = 'vfsale'; }
+      else if (a === 'wdNoD') { o.type = 'withdraw'; o.d = o.m; }
+      else if (a === 'tab') { if (pick === 'acct') { o.type = 'onAccount'; o._pname = op.name; } else if (pick === 'mexp') o.type = 'machineExp'; else { o.type = 'charge'; o.d = o.m; } }
+      else if (a === 'noD') { if (pick === 'mexp') o.type = 'machineExp'; else { o.type = 'charge'; o.d = o.m; } }
+      else if (a === 'cash') { o.type = pick === 'goods' ? 'drawerGoods' : 'drawerExp'; o.d = o.m; o.m = null; }
+    }
+    if (op.amb2 && !p2) return;
+    if (p2 === 'exp') { o.type = 'drawerExp'; o.m = null; }
+    var t = T(o.type); if (!t) { notes.push('نوع العملية "' + o.type + '" مش موجود في الإعدادات، فالسطر ده اتجاهل: ' + op.raw); return; }
+    if (E.allowedDrawers(t).indexOf(o.drawer) < 0) { notes.push('"' + t.name + '" مش متاح على ' + dn(o.drawer) + '، فالسطر ده اتجاهل: ' + op.raw); return; }
+    if (t.m === 0) o.m = null; if (t.d === 0) o.d = null;
+    dr.ops.push(o);
+  });
+  P.shorts.forEach(function(x){ var pk = picks[x.amb]; if (pk === 'exp') dr.ops.push({id: uid(), type: 'drawerExp', drawer: 'cashier', m: null, d: x.amt, details: 'من العجز' + (x.name ? ' — ' + x.name : ''), personId: null}); });
+  var C_ = P.cashier, s0 = draftCalc(dr);
+  if (C_.expected !== undefined) {
+    var kind = C_.expKey ? picks[C_.expKey] : 'total';
+    if (kind === 'sales') dr.systemSales = C_.expected;
+    else if (kind === 'total') { dr.systemSales = E.r2(C_.expected - s0.start.drawer.cashier); if (dr.systemSales < 0) notes.push('المتوقع المكتوب (' + fmt(C_.expected) + ') أقل من الفكّة اللي الشفت بدأ بيها (' + fmt(s0.start.drawer.cashier) + ').'); }
+  }
+  var s = draftCalc(dr);
+  if (C_.expected !== undefined && dr.systemSales !== null) {
+    var expApp = E.r2(s.start.drawer.cashier + dr.systemSales);
+    if (C_.expKey && picks[C_.expKey] === 'sales') checks.push({ok: true, msg: 'المتوقع في الدرج = الفكّة ' + fmt(s.start.drawer.cashier) + ' + المبيعات ' + fmt(dr.systemSales) + ' = ' + fmt(expApp)});
+  }
+  if (C_.short !== undefined && C_.short !== null && dr.actual.cashier.drawer !== null) {
+    var shortApp = E.r2(-s.diff.drawer.cashier), shExp = E.r2(dr.ops.filter(function(o){ return /^من العجز/.test(o.details); }).reduce(function(a, o){ return a + E.n(o.d); }, 0));
+    if (shExp && Math.abs(shortApp + shExp - C_.short) < 0.01) checks.push({ok: true, msg: 'العجز المكتوب ' + fmt(C_.short) + ': ' + fmt(shExp) + ' اتسجّلوا مصروف من الدرج، والباقي ' + fmt(shortApp) + ' عجز.'});
+    else checks.push({ok: Math.abs(shortApp - C_.short) < 0.01, msg: Math.abs(shortApp - C_.short) < 0.01 ? 'العجز في الكاشير ' + fmt(shortApp) + '، زي المكتوب.' : 'المكتوب عجز ' + fmt(C_.short) + '، والتطبيق حاسب ' + (shortApp >= 0 ? 'عجز ' + fmt(shortApp) : 'زيادة ' + fmt(-shortApp)) + (dr.ops.some(function(o){ return /^من العجز/.test(o.details); }) ? ' (بعد ما اتسجّل جزء منه مصروف).' : '.')});
+  }
+  if (C_.floatStated !== undefined && C_.floatStated !== null && Math.abs(C_.floatStated - s.float) > 0.01) checks.push({ok: false, msg: 'مكتوب توريد ' + fmt(C_.floatStated) + '، والفكّة اللي بتفضل في الكاشير في الإعدادات ' + fmt(s.float) + '.'});
+  if (C_.after !== undefined && C_.after !== null) checks.push({ok: Math.abs(C_.after - s.toSafeBy.cashier) < 0.01, msg: Math.abs(C_.after - s.toSafeBy.cashier) < 0.01 ? 'الكاشير: ' + fmt(s.toSafeBy.cashier) + ' للخزنة و' + fmt(s.remain.cashier) + ' فكّة، زي المكتوب.' : 'مكتوب بعد التوريد ' + fmt(C_.after) + '، والتطبيق هيورّد للخزنة ' + fmt(s.toSafeBy.cashier) + ' ويسيب ' + fmt(s.remain.cashier) + ' فكّة.'});
+  if (!P.date) notes.push('مفيش تاريخ في النص، فحطيت تاريخ النهارده. غيّره من فوق لو مش مظبوط.');
+  if (!P.employee) notes.push('مفيش اسم موظف في النص.');
+  return {draft: dr, calc: s, notes: P.notes.concat(notes), checks: checks};
+}
+function pasteHasData(x){ return !!x && (x.ops.length || x.systemSales !== null && x.systemSales !== undefined || E.DRAWERS.some(function(d){ var a = x.actual[d.id] || {}; return a.drawer !== null && a.drawer !== undefined; })); }
 function scrHome(){
   var hr = new Date().getHours();
   setTitle(hr < 12 ? 'صباح الخير' : 'مساء الخير', '<button onclick="A.theme()" aria-label="الوضع">' + IC(themeNow() === 'dark' ? 'sun' : 'moon') + '</button>');
@@ -1244,6 +1432,7 @@ function scrShiftForm(id){
   steps.forEach(function(x, i){
     h += '<section class="wstep" data-w="' + i + '">';
     if (x.k === 'info') {
+      h += '<div class="tu-box" style="--c:var(--pri);margin:0 0 14px"><div class="tu-h"><div><b>الشفت مكتوب عندك؟</b><div class="mut">الصقه زي ما هو والتطبيق يملا الخانات</div></div><button class="btn sm" onclick="A.pasteSheet()">' + IC('copy') + 'لصق الشفت</button></div></div>';
       h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--pri)">' + IC('calendar') + '</div><div><h2>بيانات الشفت</h2><div class="mut">اليوم والموظف اللي بيقفّل</div></div></div>';
       h += '<label>التاريخ</label><input type="date" value="' + esc(D.date) + '" onchange="A.df(\'date\',this.value,true)"><label>الموظف</label>';
       h += emps.length ? '<select onchange="A.df(\'employee\',this.value,true)">' + emps.map(function(e){ return '<option' + (e === D.employee ? ' selected' : '') + '>' + esc(e) + '</option>'; }).join('') + '</select>' : '<input value="' + esc(D.employee) + '" oninput="A.df(\'employee\',this.value,true)" placeholder="اسم الموظف">';
@@ -1295,14 +1484,15 @@ function prevShiftOf(sh){
 function laterShifts(sh){
   return C.shifts.filter(function(x){ return x.id !== sh.id && (x.date > sh.date || (x.date === sh.date && (x.ts || 0) > (sh.ts || 0))); }).length;
 }
-function draftCalc(){
-  var prev = prevShiftOf(D), op = {date: S.opening.date, safe: 0, insta: 0, drawers: {}};
+function draftCalc(x){
+  x = x || D;
+  var prev = prevShiftOf(x), op = {date: S.opening.date, safe: 0, insta: 0, drawers: {}};
   E.DRAWERS.forEach(function(d){
     if (prev) op.drawers[d.id] = {drawer: prev.remain[d.id], bal: d.hasBal ? prev.act.bal[d.id] : 0};
     else op.drawers[d.id] = E.clone((S.opening.drawers || {})[d.id] || {});
   });
-  var st = {settings: S.settings, opening: op, shifts: [D], tx: [], people: S.people, diffNotes: {}};
-  return E.compute(st).shiftById[D.id];
+  var st = {settings: S.settings, opening: op, shifts: [x], tx: [], people: S.people, diffNotes: {}};
+  return E.compute(st).shiftById[x.id];
 }
 function draftCalcFull(){
   var st = Object.assign({}, S, {shifts: S.shifts.filter(function(x){ return x.id !== D.id; }).concat([D])});
@@ -1529,7 +1719,7 @@ function scrMore(){
   h += '<div class="item" onclick="A.backup()" style="--c:var(--grn)"><div class="av">' + IC('shield') + '</div><div class="main"><div class="ttl">اعمل نسخة احتياطية</div><div class="sub">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleDateString('ar-EG') : 'لسه ماعملتش نسخة') + '</div></div>' + (nb ? '<span class="badge b-amb">مهم</span>' : '') + '<span class="go">' + IC('left') + '</span></div>';
   h += moreItem('#/snaps', 'النسخ التلقائية', 'الموبايل بيحفظ نسخة كل يوم وقبل أي مسح', '', 'clock', 'var(--c-superpay)');
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.6</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.7</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1558,7 +1748,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.6</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.7</div>';
   return h;
 }
 function scrSnaps(){
@@ -1641,6 +1831,69 @@ var A = {
   setTheme: function(t){ setTheme(t); render(true); },
   cancelShift: function(){ var wasNew = D && D.isNew; D = null; location.hash = wasNew ? '#/home' : '#/shifts'; },
   discardDraft: function(){ if (!confirm('تمسح المسودة دي؟')) return; clearDraft(); D = null; location.hash = '#/home'; },
+  pasteSheet: function(){
+    var h = '<h2>لصق الشفت</h2><div class="mut">الصق الشفت زي ما بتكتبه بالظبط. هقراه وأملا الخانات، وهسألك عن أي سطر مش واضح قبل ما حاجة تتسجّل.</div>';
+    h += '<textarea id="pa-text" rows="12" style="margin-top:12px;width:100%;font:inherit;line-height:1.7" placeholder="تقفيل شفت: (الاسم)&#10;🟢 الكاشير&#10;الدرج: ...">' + esc(PASTE.text || '') + '</textarea>';
+    h += '<button class="btn" onclick="A.pasteRead()">' + IC('spark') + 'اقرا الشفت</button><button class="btn ghost" onclick="closeSheet()">إلغاء</button>';
+    openSheet(h);
+    setTimeout(function(){ var t = $('#pa-text'); if (t && !t.value) t.focus(); }, 50);
+  },
+  pasteRead: function(){
+    var txt = $('#pa-text').value;
+    if (!txt.trim()) { alert('الصق نص الشفت الأول.'); return; }
+    var P = parseShiftText(txt), mem = S.settings.pasteMem || {}, picks = {};
+    P.order.forEach(function(k){ var v = mem[k]; if (v && P.ambs[k].opts.some(function(o){ return o.v === v; })) picks[k] = v; });
+    PASTE = {text: txt, P: P, picks: picks, remembered: Object.keys(picks)};
+    A.pasteShow();
+  },
+  pastePick: function(k, v){ PASTE.picks[k] = v; PASTE.remembered = PASTE.remembered.filter(function(x){ return x !== k; }); var sb = $('#sheet-body'), y = sb.scrollTop; A.pasteShow(); sb.scrollTop = y; },
+  pasteEmp: function(v){ PASTE.P.employee = v.trim(); },
+  pasteDate: function(v){ PASTE.P.date = v; PASTE.P.dateSet = true; var sb = $('#sheet-body'), y = sb.scrollTop; A.pasteShow(); sb.scrollTop = y; },
+  pasteShow: function(){
+    var P = PASTE.P, un = pasteUnresolved(P, PASTE.picks), R = pasteBuild(P, PASTE.picks), dr = R.draft, s = R.calc;
+    var h = '<h2>معاينة الشفت</h2><div class="mut">ده اللي فهمته من النص. مفيش حاجة هتتسجّل غير لما تراجع وتحفظ الشفت.</div>';
+    h += '<div class="grid"><div><label>الموظف</label><input value="' + esc(P.employee) + '" oninput="A.pasteEmp(this.value)" placeholder="اسم الموظف"></div><div><label>التاريخ</label><input type="date" value="' + esc(dr.date) + '" onchange="A.pasteDate(this.value)"></div></div>';
+    if (P.order.length) {
+      h += '<h3 style="margin-top:16px">' + (un.length ? 'محتاج تختار معنى ' + un.length + (un.length === 1 ? ' سطر' : ' سطور') : 'معاني السطور اللي مكانتش واضحة') + '</h3>';
+      P.order.forEach(function(k){
+        var a = P.ambs[k], pk = PASTE.picks[k], rem = PASTE.remembered.indexOf(k) >= 0;
+        h += '<div class="pa-q' + (pk ? ' done' : '') + '"><div class="pa-raw">«' + esc(a.raw) + '»</div><b>' + esc(a.q) + '</b>' + (rem ? '<div class="pa-mem">' + IC('check') + 'اخترته المرة اللي فاتت</div>' : '') + '<div class="tr-chips pa-opts">' + a.opts.map(function(o){ return '<button type="button" class="' + (pk === o.v ? 'on' : '') + '" onclick="A.pastePick(\'' + esc(k).replace(/'/g, "\\'") + '\',\'' + o.v + '\')">' + esc(o.l) + '</button>'; }).join('') + '</div></div>';
+      });
+    }
+    h += '<h3 style="margin-top:16px">الأرصدة</h3><div class="pa-tbl">';
+    E.DRAWERS.forEach(function(d){
+      var a = dr.actual[d.id] || {}, has = a.drawer !== null && a.drawer !== undefined;
+      h += '<div class="pa-r"><span class="pa-dot" style="background:' + dcol(d.id) + '"></span><b>' + d.name + '</b><span>' + (has ? 'الدرج ' + N(a.drawer) : '<i class="mut">الدرج مش مكتوب</i>') + (d.hasBal ? (a.bal !== null && a.bal !== undefined ? ' · الرصيد ' + N(a.bal) : ' · <i class="mut">الرصيد مش مكتوب</i>') : '') + (d.id === 'cashier' && dr.systemSales !== null ? ' · المبيعات ' + N(dr.systemSales) : '') + (d.id === 'vodafone' ? (dr.vfDeposited ? ' · اتورّد' : ' · فاضل في الدرج') : '') + '</span></div>';
+    });
+    h += '</div>';
+    var pend = P.ops.filter(function(o){ return (o.amb && !PASTE.picks[o.amb]) || (o.amb2 && !PASTE.picks[o.amb2]) || (o.sec.charAt(0) === '?' && !PASTE.picks[o.sec.slice(1)]); }).length;
+    h += '<h3 style="margin-top:16px">العمليات (' + dr.ops.length + ')' + (pend ? ' <span class="mut">+ ' + pend + ' مستنية اختيارك</span>' : '') + '</h3>';
+    if (dr.ops.length) h += '<div class="pa-tbl">' + dr.ops.map(function(o){ var t = T(o.type), c = s.ops.find(function(x){ return x.id === o.id; }) || {}; return '<div class="pa-r"><span class="pa-dot" style="background:' + dcol(o.drawer) + '"></span><b>' + esc(t.name) + '</b><span>' + dn(o.drawer) + (o.m !== null ? ' · مكنة ' + N(o.m) : '') + (o.d !== null ? ' · درج ' + N(o.d) : '') + (c.pr ? ' · مكسب ' + N(c.pr) : '') + (o._pname ? ' · على حساب ' + esc(o._pname) : '') + (o.details ? '<br><i class="mut">' + esc(o.details) + '</i>' : '') + '</span></div>'; }).join('') + '</div>';
+    else if (!pend) h += '<div class="mut">مفيش عمليات في النص.</div>';
+    if (R.notes.length) h += '<h3 style="margin-top:16px">ملاحظات على القراية</h3>' + R.notes.map(function(n){ return '<div class="sw sw-amb">' + IC('alert') + '<div><b>' + esc(n) + '</b></div></div>'; }).join('');
+    if (!un.length) {
+      if (R.checks.length) h += '<h3 style="margin-top:16px">مقارنة بالمكتوب</h3>' + R.checks.map(function(c){ return '<div class="sw sw-' + (c.ok ? 'ok' : 'red') + '">' + IC(c.ok ? 'check' : 'alert') + '<div><b>' + esc(c.msg) + '</b></div></div>'; }).join('');
+      var keep = D; D = dr; var dc; try { dc = draftChecks(s); } finally { D = keep; }
+      h += '<h3 style="margin-top:16px">الفحص الذكي</h3>' + (dc.length ? wHtml(dc.map(function(x){ delete x.opId; return x; }), true) : '<div class="sw sw-ok">' + IC('check') + '<div><b>مفيش حاجة غريبة في الأرقام.</b></div></div>');
+      h += '<button class="btn" onclick="A.pasteApply()">' + IC('check') + 'املا الشفت وراجعه</button>';
+    } else h += '<button class="btn" disabled style="opacity:.55">اختار معنى ' + un.length + (un.length === 1 ? ' سطر' : ' سطور') + ' فوق الأول</button>';
+    h += '<button class="btn sec" onclick="A.pasteSheet()">رجوع للنص</button><button class="btn ghost" onclick="closeSheet()">إلغاء</button>';
+    openSheet(h);
+  },
+  pasteApply: function(){
+    var P = PASTE.P; if (pasteUnresolved(P, PASTE.picks).length) return;
+    var R = pasteBuild(P, PASTE.picks), dr = R.draft;
+    var cur = D && D.isNew ? D : null; if (!cur) { try { cur = JSON.parse(localStorage.getItem('ma_draft') || 'null'); } catch (e) {} }
+    if (pasteHasData(cur) && !confirm('فيه شفت متسجّل نصّه ومتحفظش. هيتشال ويتحط مكانه الشفت الملصوق. تكمّل؟')) return;
+    dr.ops.forEach(function(o){ if (o._pname) o.personId = findOrCreatePerson(o._pname, 'recv'); delete o._pname; });
+    if (P.employee) dr.employee = P.employee;
+    S.settings.pasteMem = Object.assign({}, S.settings.pasteMem || {}, PASTE.picks);
+    persist();
+    D = dr; saveDraft(); closeSheet();
+    WIZ = {id: D.id, i: wizSteps().length - 1};
+    if (location.hash === '#/shift/new') render(); else location.hash = '#/shift/new';
+    toast('الشفت اتملا. راجع الملخص وبعدين احفظ.');
+  },
   opSheet: function(opId){
     var op = opId ? D.ops.find(function(o){ return o.id === opId; }) : null;
     OP = op ? E.clone(op) : {id: uid(), type: LAST.type, drawer: LAST.drawer, m: null, d: null, details: '', personId: null};
