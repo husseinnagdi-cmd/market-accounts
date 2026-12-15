@@ -84,6 +84,16 @@ td.n{direction:ltr;text-align:left;white-space:nowrap}
 .sec-title{font-size:16px;color:var(--mut);margin:18px 4px 8px;font-weight:700}
 .kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--bd)}
 .kv:last-child{border-bottom:0}
+.todo{background:var(--ambbg)}
+.todo h3{color:var(--amb)}
+.todo-i{padding:8px 0;border-bottom:1px dashed #f3d9a6;font-size:16px}
+.todo-i:last-child{border-bottom:0}
+.todo-i a{color:var(--amb);font-weight:700}
+.more-btn{display:block;width:100%;border:0;background:transparent;color:var(--pri);font-weight:700;font-size:16px;padding:14px;font-family:inherit}
+.filters{display:flex;gap:8px;margin-bottom:10px}.filters select{min-height:46px;font-size:16px}
+details.card summary{font-size:18px;font-weight:700;cursor:pointer;list-style:none}
+details.card summary::after{content:' ▾';color:var(--mut)}
+details[open].card summary{margin-bottom:8px}
 .prow{display:grid;grid-template-columns:2fr 1fr auto;gap:6px;margin-bottom:6px}
 .prow button{min-height:52px;border:0;border-radius:10px;background:var(--redbg);color:var(--red);font-size:18px;padding:0 12px}
 @media print{header,nav.bottom,.noprint,.btn{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}}
@@ -594,13 +604,84 @@ var Store = {
   set: function(k, v){
     var self = this;
     if (!self.db) { localStorage.setItem('ma_' + k, JSON.stringify(v)); return Promise.resolve(); }
-    return new Promise(function(res, rej){ var tx = self.db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(JSON.parse(JSON.stringify(v)), k); tx.oncomplete = function(){ res(); }; tx.onerror = function(){ rej(tx.error); }; });
+    return new Promise(function(res, rej){ var tx = self.db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(JSON.parse(JSON.stringify(v)), k); tx.oncomplete = function(){ res(); }; tx.onerror = function(){ rej(tx.error); }; tx.onabort = function(){ rej(tx.error || new Error('abort')); }; });
+  },
+  del: function(k){
+    var self = this;
+    if (!self.db) { try { localStorage.removeItem('ma_' + k); } catch (e) {} return Promise.resolve(); }
+    return new Promise(function(res, rej){ var tx = self.db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = function(){ res(); }; tx.onerror = function(){ rej(tx.error); }; });
+  },
+  // حفظ الحالة كلها مرة واحدة: يا تتحفظ كلها يا متتحفظش خالص.
+  // لو نسخة تانية من التطبيق (تاب تاني) حفظت قبلنا، بنرفض الحفظ عشان منمسحش شغلها.
+  saveState: function(state, rev){
+    var self = this, data = JSON.parse(JSON.stringify(state));
+    if (!self.db) {
+      var cur = Number(localStorage.getItem('ma_rev') || 0);
+      if (cur !== rev) return Promise.reject({conflict: true});
+      localStorage.setItem('ma_state', JSON.stringify(data)); localStorage.setItem('ma_rev', String(rev + 1));
+      return Promise.resolve(rev + 1);
+    }
+    return new Promise(function(res, rej){
+      var tx = self.db.transaction('kv', 'readwrite'), os = tx.objectStore('kv'), conflict = false;
+      var q = os.get('rev');
+      q.onsuccess = function(){
+        if ((Number(q.result) || 0) !== rev) { conflict = true; tx.abort(); return; }
+        os.put(data, 'state'); os.put(rev + 1, 'rev');
+      };
+      tx.oncomplete = function(){ res(rev + 1); };
+      tx.onabort = function(){ rej(conflict ? {conflict: true} : (tx.error || new Error('abort'))); };
+      tx.onerror = function(e){ if (conflict) e.preventDefault(); };
+    });
   }
 };
+var REV = 0;            // رقم آخر حفظ
+var QUEUE = Promise.resolve();   // كل عمليات الحفظ بتمشي ورا بعض
+function enqueue(fn){ var p = QUEUE.then(fn, fn); QUEUE = p.catch(function(){}); return p; }
 function recompute(){ C = E.compute(S); }
+function persist(){
+  return enqueue(function(){ return Store.saveState(S, REV).then(function(r){ REV = r; }); }).catch(function(e){
+    if (e && e.conflict) { alert('البيانات اتغيّرت من نسخة تانية من التطبيق مفتوحة (تاب تاني). هحمّل آخر نسخة محفوظة دلوقتي، وراجع آخر حاجة عملتها.'); return reloadState().then(function(){ throw e; }); }
+    alert('حصلت مشكلة في الحفظ، والتعديل ده ممكن ميكونش اتحفظ. اعمل نسخة احتياطية دلوقتي.\n' + (e && e.message || e));
+    throw e;
+  });
+}
 function commit(msg){
   recompute();
-  return Store.set('state', S).then(function(){ if (msg) toast(msg); render(); }).catch(function(e){ alert('حصلت مشكلة في الحفظ: ' + e); });
+  return persist().then(function(){ if (msg) toast(msg); render(); }, function(){ render(); });
+}
+function reloadState(){
+  return Store.get('state').then(function(st){ return Store.get('rev').then(function(r){ S = E.migrate(st); REV = Number(r) || 0; recompute(); render(); }); });
+}
+
+/* ---------- نسخ تلقائية جوه الموبايل ---------- */
+// كل يوم نسخة (آخر 7 أيام) + نسخة قبل أي مسح أو تغيير كبير (آخر 8).
+var SNAP_DAILY = 7, SNAP_BEFORE = 8;
+function snapList(){ return Store.get('snaps').then(function(x){ return Array.isArray(x) ? x : []; }); }
+function snapshot(reason, kind){
+  if (!Store.db || !S || !S.setup) return Promise.resolve();
+  var data = E.clone(S), at = Date.now();
+  return enqueue(function(){
+    return snapList().then(function(list){
+      kind = kind || 'before';
+      if (kind === 'daily' && list.some(function(s){ return s.kind === 'daily' && s.day === today(); })) return;
+      if (kind === 'before' && list.some(function(s){ return s.kind === 'before' && s.reason === reason && at - s.at < 120000; })) return;
+      var id = 'snap:' + at.toString(36) + Math.random().toString(36).slice(2, 5);
+      var dates = data.shifts.map(function(s){ return s.date; }).sort();
+      list.push({id: id, at: at, day: today(), kind: kind, reason: reason, shifts: data.shifts.length, tx: data.tx.length, last: dates[dates.length - 1] || ''});
+      var keep = [], drop = [], nD = 0, nB = 0;
+      list.sort(function(a, b){ return b.at - a.at; }).forEach(function(s){ var ok = s.kind === 'daily' ? ++nD <= SNAP_DAILY : ++nB <= SNAP_BEFORE; (ok ? keep : drop).push(s); });
+      return Store.set(id, data).then(function(){ return Store.set('snaps', keep); }).then(function(){ return Promise.all(drop.map(function(s){ return Store.del(s.id); })); });
+    });
+  }).catch(function(){});
+}
+function needsBackup(){
+  if (!S || S.shifts.length + S.tx.length === 0) return '';
+  var lb = S.meta.lastBackup;
+  if (!lb) return 'لسه ماعملتش نسخة احتياطية.';
+  var days = Math.floor((Date.now() - lb) / 864e5), since = S.shifts.length - (S.meta.shiftsAtBackup || 0);
+  if (days >= 7) return 'آخر نسخة احتياطية من ' + days + ' يوم.';
+  if (since >= 10) return 'سجّلت ' + since + ' شفت من آخر نسخة احتياطية.';
+  return '';
 }
 function saveDraft(){ if (D && D.isNew) try { localStorage.setItem('ma_draft', JSON.stringify(D)); } catch (e) {} }
 function clearDraft(){ try { localStorage.removeItem('ma_draft'); } catch (e) {} }
@@ -608,11 +689,15 @@ function hasDraft(){ try { return !!localStorage.getItem('ma_draft'); } catch (e
 
 /* ---------- التنقل ---------- */
 function route(){ return (location.hash || '#/home').slice(2).split('/'); }
-function render(){
-  if (!S) return;
+var PG = {}, SF = {month: '', emp: ''};
+function pg(key, step){ return PG[key] || step; }
+function moreBtn(key, step, total){ var n = pg(key, step); return total > n ? '<button class="more-btn" onclick="A.more(\'' + key + '\',' + step + ')">اعرض أكتر (فاضل ' + (total - n) + ')</button>' : ''; }
+function backBtn(){ return '<button onclick="history.back()">رجوع</button>'; }
+function render(keep){
+  if (!S || RECOVERY !== null) return;
   var r = route();
   if (!S.setup && r[0] !== 'setup') { location.hash = '#/setup'; return; }
-  var section = {home:'home', shift:'shift', shifts:'shift', safe:'safe', debts:'debt', person:'debt', more:'more', insta:'more', diffs:'more', reports:'more', settings:'more', setup:'more'}[r[0]] || 'home';
+  var section = {home:'home', shift:'shift', shifts:'shift', safe:'safe', debts:'debt', person:'debt', more:'more', insta:'more', diffs:'more', reports:'more', settings:'more', snaps:'more', setup:'more'}[r[0]] || 'home';
   document.querySelectorAll('#nav a').forEach(function(a){ a.classList.toggle('on', a.getAttribute('data-r') === section); });
   $('#nav').style.display = S.setup ? 'flex' : 'none';
   var html = '';
@@ -628,27 +713,32 @@ function render(){
       case 'diffs': html = scrDiffs(r[1] || 'open'); break;
       case 'reports': html = scrReports(); break;
       case 'settings': html = scrSettings(); break;
+      case 'snaps': html = scrSnaps(); break;
       case 'more': html = scrMore(); break;
       default: html = scrHome();
     }
   } catch (e) { html = '<div class="notice n-red">حصل خطأ في الشاشة دي: ' + esc(e.message) + '</div>'; console.error(e); }
   $('#app').innerHTML = html;
-  if (r[0] === 'shift' && r[1] !== 'view') liveShift();
+  if (r[0] === 'shift' && r[1] !== 'view') liveShiftNow();
   if (r[0] === 'reports') renderReport();
-  window.scrollTo(0, 0);
+  if (r[0] === 'snaps') fillSnaps();
+  if (!keep) window.scrollTo(0, 0);
 }
-window.addEventListener('hashchange', function(){ closeSheet(); render(); });
+window.addEventListener('hashchange', function(){ closeSheet(); PG = {}; render(); });
 
 /* ---------- الرئيسية ---------- */
 function scrHome(){
   setTitle('حسابات الماركت');
-  var c = C.current, h = '';
-  if (hasDraft()) h += '<a class="notice n-amb" style="display:block;text-decoration:none" href="#/shift/new">فيه شفت متسجّل نصّه ومتحفظش لسه. دوس هنا تكمّله.</a>';
-  var lb = S.meta.lastBackup, hasData = S.shifts.length + S.tx.length > 0;
-  if (hasData && (!lb || Date.now() - lb > 7 * 864e5)) h += '<div class="notice n-amb">' + (lb ? 'آخر نسخة احتياطية من ' + Math.floor((Date.now() - lb) / 864e5) + ' يوم.' : 'لسه ماعملتش نسخة احتياطية.') + ' البيانات متخزنة على الموبايل ده بس.<button class="btn sm" onclick="A.backup()">اعمل نسخة دلوقتي</button></div>';
-  C.warnings.slice(0, 3).forEach(function(w){ h += '<div class="notice n-red">' + esc(w) + '</div>'; });
+  var c = C.current, h = '', todo = [];
+  if (hasDraft()) todo.push('<a href="#/shift/new">فيه شفت متسجّل نصّه ومتحفظش لسه. دوس هنا تكمّله.</a>');
+  var nb = needsBackup();
+  if (nb) todo.push(nb + ' البيانات متخزنة على الموبايل ده بس.<br><button class="btn sm" onclick="A.backup()">اعمل نسخة احتياطية دلوقتي</button>');
+  if (C.openDiffs) todo.push('<a href="#/diffs">' + C.openDiffs + (C.openDiffs === 1 ? ' فرق مفتوح محتاج' : ' فروقات مفتوحة محتاجة') + ' سبب وتقفيل</a>');
+  C.warnings.slice(0, 3).forEach(function(w){ todo.push('<span style="color:var(--red)">' + esc(w) + '</span>'); });
+  if (todo.length) h += '<div class="card todo"><h3>محتاج منك</h3>' + todo.map(function(x){ return '<div class="todo-i">' + x + '</div>'; }).join('') + '</div>';
   h += '<a class="btn" href="#/shift/new">+ تقفيل شفت جديد</a>';
-  h += '<a class="tile big" href="#/safe" style="margin:12px 0"><div class="t">الخزنة</div><div class="v">' + N(C.safe.balance) + '</div><div class="s">جنيه</div></a>';
+  h += '<div class="sec-title">الفلوس دلوقتي</div>';
+  h += '<a class="tile big" href="#/safe" style="margin-bottom:10px"><div class="t">الخزنة</div><div class="v">' + N(C.safe.balance) + '</div><div class="s">جنيه</div></a>';
   h += '<div class="grid">';
   ['vodafone','fawry','momken','superpay'].forEach(function(m){
     h += '<div class="tile"><div class="t">' + dn(m) + '</div><div class="v">' + N(c.bal[m]) + '</div><div class="s">' + (m === 'vodafone' ? 'المحفظة' : 'رصيد المكنة') + ' · الدرج ' + N(c.drawer[m]) + '</div></div>';
@@ -658,10 +748,14 @@ function scrHome(){
   h += '<a class="tile" href="#/debts/recv"><div class="t">آجل لينا</div><div class="v">' + N(C.recvTotal) + '</div><div class="s">ناس مديونين لنا</div></a>';
   h += '<a class="tile" href="#/debts/pay"><div class="t">آجل علينا</div><div class="v">' + N(C.payTotal) + '</div><div class="s">احنا مديونين لهم</div></a>';
   h += '</div>';
-  h += '<a class="tile ' + (C.openDiffs ? 'red' : 'ok') + '" href="#/diffs" style="margin-top:12px"><div class="t">فروقات مفتوحة</div><div class="v">' + C.openDiffs + '</div><div class="s">' + (C.openDiffs ? 'محتاجة سبب وتقفيل' : 'مفيش فروقات مفتوحة') + '</div></a>';
+  var td = C.daily[today()];
+  h += '<div class="sec-title">النهارده</div><div class="card">';
+  if (td) h += '<div class="kv"><span>عدد الشفتات</span><b>' + td.shifts + '</b></div><div class="kv"><span>مكسب المكن</span><b>' + N(td.profit) + '</b></div><div class="kv"><span>مبيعات المحل</span><b>' + N(td.sales) + '</b></div><div class="kv"><span>راح للخزنة</span><b>' + N(td.toSafe) + '</b></div>' + (td.expense ? '<div class="kv"><span>مصروفات</span><b>' + N(td.expense) + '</b></div>' : '');
+  else h += '<div class="mut">لسه مفيش شفتات النهارده.</div>';
+  h += '</div>';
   var last = C.shifts[C.shifts.length - 1];
-  if (last) h += '<div class="card" style="margin-top:12px"><div class="mut">آخر شفت</div><a href="#/shift/view/' + last.id + '" style="color:inherit"><b>' + esc(last.date) + ' — ' + esc(last.employee || 'بدون اسم') + '</b></a><div class="mut">مكسب ' + N(last.profit) + ' · راح للخزنة ' + N(last.toSafe) + '</div></div>';
-  h += '<div class="row2"><button class="btn sec" onclick="A.txSheet(\'safe\')">حركة خزنة</button><button class="btn sec" onclick="A.txSheet(\'insta\')">حركة انستا باي</button></div>';
+  if (last) h += '<a class="card" href="#/shift/view/' + last.id + '" style="display:block;color:inherit;text-decoration:none"><div class="mut">آخر شفت</div><b>' + esc(last.date) + ' — ' + esc(last.employee || 'بدون اسم') + '</b> ' + (last.bigDiffs ? '<span class="badge b-bad">' + last.bigDiffs + ' فرق</span>' : '<span class="badge b-ok">مظبوط</span>') + '<div class="mut">مكسب ' + N(last.profit) + ' · راح للخزنة ' + N(last.toSafe) + '</div></a>';
+  h += '<div class="sec-title">تسجيل سريع</div><div class="grid3"><button class="btn sec" style="margin:0;font-size:16px" onclick="A.txSheet(\'safe\')">حركة خزنة</button><button class="btn sec" style="margin:0;font-size:16px" onclick="A.txSheet(\'insta\')">حركة انستا</button><button class="btn sec" style="margin:0;font-size:16px" onclick="A.debtAddSheet(\'recv\')">آجل لينا</button></div>';
   return h;
 }
 
@@ -698,11 +792,25 @@ function scrShifts(){
   var h = '<a class="btn" href="#/shift/new">+ تقفيل شفت جديد</a>';
   if (hasDraft()) h += '<a class="notice n-amb" style="display:block;text-decoration:none" href="#/shift/new">فيه شفت متسجّل نصّه. دوس تكمّله.</a>';
   if (!C.shifts.length) return h + '<div class="card mut">لسه مفيش شفتات متسجلة.</div>';
-  h += '<div class="list">';
-  C.shifts.slice().reverse().forEach(function(s){
-    h += '<div class="item" onclick="location.hash=\'#/shift/view/' + s.id + '\'"><div class="main"><div class="ttl">' + esc(s.date) + ' — ' + esc(s.employee || 'بدون اسم') + '</div><div class="sub">مكسب ' + N(s.profit) + ' · للخزنة ' + N(s.toSafe) + ' · ' + s.ops.length + ' عملية</div></div>' + (s.bigDiffs ? '<span class="badge b-bad">' + s.bigDiffs + ' فرق</span>' : '<span class="badge b-ok">مظبوط</span>') + '</div>';
+  var months = {}, emps = {};
+  C.shifts.forEach(function(s){ months[s.date.slice(0, 7)] = 1; if (s.employee) emps[s.employee] = 1; });
+  h += '<div class="filters"><select onchange="A.sf(\'month\',this.value)"><option value="">كل الشهور</option>' + Object.keys(months).sort().reverse().map(function(m){ return '<option' + (SF.month === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select>';
+  h += '<select onchange="A.sf(\'emp\',this.value)"><option value="">كل الموظفين</option>' + Object.keys(emps).sort().map(function(e){ return '<option' + (SF.emp === e ? ' selected' : '') + '>' + esc(e) + '</option>'; }).join('') + '</select></div>';
+  var list = C.shifts.filter(function(s){ return (!SF.month || s.date.slice(0, 7) === SF.month) && (!SF.emp || s.employee === SF.emp); }).reverse();
+  var tp = 0, tsf = 0, td = 0; list.forEach(function(s){ tp += s.profit; tsf += s.toSafe; td += s.bigDiffs; });
+  h += '<div class="card"><div class="kv"><span>' + list.length + ' شفت</span><span>مكسب ' + N(tp) + '</span></div><div class="kv"><span>راح للخزنة</span><span>' + N(tsf) + '</span></div>' + (td ? '<div class="kv"><span>فروقات كبيرة</span><span class="neg">' + td + '</span></div>' : '') + '</div>';
+  if (!list.length) return h + '<div class="card mut">مفيش شفتات بالفلتر ده.</div>';
+  var n = pg('shifts', 60), shown = list.slice(0, n), byDay = {}, order = [];
+  shown.forEach(function(s){ if (!byDay[s.date]) { byDay[s.date] = []; order.push(s.date); } byDay[s.date].push(s); });
+  order.forEach(function(d){
+    var dd = C.daily[d] || {profit: 0, toSafe: 0};
+    h += '<div class="sec-title">' + esc(d) + ' · مكسب ' + N(dd.profit) + ' · للخزنة ' + N(dd.toSafe) + '</div><div class="list">';
+    byDay[d].forEach(function(s){
+      h += '<div class="item" onclick="location.hash=\'#/shift/view/' + s.id + '\'"><div class="main"><div class="ttl">' + esc(s.employee || 'بدون اسم') + '</div><div class="sub">مكسب ' + N(s.profit) + ' · للخزنة ' + N(s.toSafe) + ' · ' + s.ops.length + ' عملية</div></div>' + (s.bigDiffs ? '<span class="badge b-bad">' + s.bigDiffs + ' فرق</span>' : '<span class="badge b-ok">مظبوط</span>') + '</div>';
+    });
+    h += '</div>';
   });
-  return h + '</div>';
+  return h + moreBtn('shifts', 60, list.length);
 }
 function newDraft(){ return {id: uid(), ts: Date.now(), date: today(), employee: S.settings.employees[0] || '', float: E.n(S.settings.float), systemSales: null, vfDeposited: false, actual: E.emptyActual(), ops: [], note: '', isNew: true}; }
 function scrShiftForm(id){
@@ -717,7 +825,7 @@ function scrShiftForm(id){
   var emps = S.settings.employees.slice(); if (D.employee && emps.indexOf(D.employee) < 0) emps.push(D.employee);
   var h = '<div class="card"><div class="grid"><div><label>التاريخ</label><input type="date" value="' + esc(D.date) + '" onchange="A.df(\'date\',this.value,true)"></div><div><label>الموظف</label>';
   h += emps.length ? '<select onchange="A.df(\'employee\',this.value,true)">' + emps.map(function(e){ return '<option' + (e === D.employee ? ' selected' : '') + '>' + esc(e) + '</option>'; }).join('') + '</select>' : '<input value="' + esc(D.employee) + '" oninput="A.df(\'employee\',this.value,true)" placeholder="اسم الموظف">';
-  h += '</div></div></div>';
+  h += '</div></div><div class="mut" id="prev-info" style="margin-top:8px"></div></div>';
   E.DRAWERS.forEach(function(d){
     var a = D.actual[d.id] || {};
     h += '<div class="card"><h3>' + d.name + '</h3><div class="mut" id="st-' + d.id + '"></div>';
@@ -736,14 +844,41 @@ function scrShiftForm(id){
   else h += '<button class="btn red" onclick="A.discardDraft()">مسح المسودة</button>';
   return h;
 }
+// حساب الشفت المفتوح بسرعة: بداية الشفت = اللي فضل من الشفت اللي قبله بالظبط،
+// فبنحسب الشفت ده لوحده بدل ما نعيد حساب كل الشفتات مع كل رقم بيتكتب.
+function prevShiftOf(sh){
+  var prev = null;
+  for (var i = 0; i < C.shifts.length; i++) {
+    var x = C.shifts[i]; if (x.id === sh.id) continue;
+    if (x.date < sh.date || (x.date === sh.date && (x.ts || 0) <= (sh.ts || 0))) prev = x; else break;
+  }
+  return prev;
+}
+function laterShifts(sh){
+  return C.shifts.filter(function(x){ return x.id !== sh.id && (x.date > sh.date || (x.date === sh.date && (x.ts || 0) > (sh.ts || 0))); }).length;
+}
 function draftCalc(){
+  var prev = prevShiftOf(D), op = {date: S.opening.date, safe: 0, insta: 0, drawers: {}};
+  E.DRAWERS.forEach(function(d){
+    if (prev) op.drawers[d.id] = {drawer: prev.remain[d.id], bal: d.hasBal ? prev.act.bal[d.id] : 0};
+    else op.drawers[d.id] = E.clone((S.opening.drawers || {})[d.id] || {});
+  });
+  var st = {settings: S.settings, opening: op, shifts: [D], tx: [], people: S.people, diffNotes: {}};
+  return E.compute(st).shiftById[D.id];
+}
+function draftCalcFull(){
   var st = Object.assign({}, S, {shifts: S.shifts.filter(function(x){ return x.id !== D.id; }).concat([D])});
-  var c = E.compute(st);
-  return c.shiftById[D.id];
+  return E.compute(st).shiftById[D.id];
 }
 function liveShift(){
+  clearTimeout(liveShift._t);
+  liveShift._t = setTimeout(liveShiftNow, 120);
+}
+function liveShiftNow(){
   if (!D) return;
   var s = draftCalc(); if (!s) return;
+  var pi = $('#prev-info');
+  if (pi) { var pv = prevShiftOf(D), later = laterShifts(D); pi.innerHTML = (pv ? 'الأرصدة بتبدأ من آخر شفت قبله: ' + esc(pv.date) + ' — ' + esc(pv.employee || 'بدون اسم') : 'الأرصدة بتبدأ من الأرصدة الافتتاحية') + (later ? '<br><span style="color:var(--amb)">فيه ' + later + ' شفت بعد التاريخ ده، هيتعاد حسابهم بعد الحفظ.</span>' : ''); }
   E.DRAWERS.forEach(function(d){
     var st = $('#st-' + d.id), lv = $('#lv-' + d.id); if (!st) return;
     st.innerHTML = 'بداية الدرج ' + N(s.start.drawer[d.id]) + (d.hasBal ? ' · بداية الرصيد ' + N(s.start.bal[d.id]) : '');
@@ -789,7 +924,8 @@ function scrShiftView(id){
   var s = C.shiftById[id];
   setTitle('شفت ' + (s ? s.date : ''), '<button onclick="location.hash=\'#/shifts\'">رجوع</button>');
   if (!s) return '<div class="card">الشفت ده مش موجود.</div>';
-  var h = '<div class="card"><h2>' + esc(s.date) + ' — ' + esc(s.employee || 'بدون اسم') + '</h2>' + (s.note ? '<div class="mut">' + esc(s.note) + '</div>' : '') + shiftReviewHtml(s) + '</div>';
+  var nb = needsBackup(), h = nb ? '<div class="notice n-amb">' + nb + '<button class="btn sm" onclick="A.backup()">اعمل نسخة احتياطية</button></div>' : '';
+  h += '<div class="card"><h2>' + esc(s.date) + ' — ' + esc(s.employee || 'بدون اسم') + '</h2>' + (s.note ? '<div class="mut">' + esc(s.note) + '</div>' : '') + shiftReviewHtml(s) + '</div>';
   if (s.ops.length) {
     h += '<div class="sec-title">العمليات</div><div class="list">' + s.ops.map(function(o){ return '<div class="item"><div class="main"><div class="ttl">' + esc(o.typeName) + '</div><div class="sub">' + dn(o.drawer) + (o.personId ? ' · ' + esc(personName(o.personId)) : '') + (o.details ? ' · ' + esc(o.details) : '') + '</div></div><div class="amt"><div>مكنة ' + SN(o.mv) + '</div><div>درج ' + SN(o.dv) + '</div></div></div>'; }).join('') + '</div>';
   }
@@ -800,16 +936,17 @@ function scrShiftView(id){
 /* ---------- الخزنة وانستا باي ---------- */
 function scrLedger(acct){
   var L = acct === 'safe' ? C.safe : C.insta, name = acct === 'safe' ? 'الخزنة' : 'انستا باي';
-  setTitle(name);
+  setTitle(name, acct === 'insta' ? backBtn() : '');
   var h = '<div class="tile big" style="margin-bottom:12px"><div class="t">رصيد ' + name + '</div><div class="v">' + N(L.balance) + '</div>' + (acct === 'insta' ? '<div class="s">مالوش دعوة بالخزنة</div>' : '') + '</div>';
   h += '<div class="row2"><button class="btn" onclick="A.txSheet(\'' + acct + '\')">+ إضافة حركة</button><button class="btn sec" onclick="A.txSheet(\'' + acct + '\',null,\'count\')">' + (acct === 'safe' ? 'تسوية جرد' : 'تسوية رصيد') + '</button></div>';
   h += '<div class="sec-title">السجل (الأحدث فوق)</div><div class="list">';
-  L.rows.slice().reverse().forEach(function(r){
+  var rows = L.rows.slice().reverse(), lim = pg('led', 100);
+  rows.slice(0, lim).forEach(function(r){
     var click = r.opening ? 'location.hash=\'#/setup\'' : r.src && r.src.t === 'shift' ? 'location.hash=\'#/shift/view/' + r.src.id + '\'' : r.txId ? 'A.txSheet(\'' + acct + '\',\'' + r.txId + '\')' : '';
     var amt = r.inn ? '<span class="num pos">+' + fmt(r.inn) + '</span>' : r.out ? '<span class="num neg">-' + fmt(r.out) + '</span>' : '<span class="num">0</span>';
     h += '<div class="item" onclick="' + click + '"><div class="main"><div class="ttl" style="font-weight:600">' + esc(r.desc) + '</div><div class="sub">' + esc(r.date) + (r.count ? ' · الفعلي ' + fmt(r.actual) : '') + '</div></div><div class="amt"><div>' + amt + '</div><div class="mut">رصيد ' + N(r.bal) + '</div></div></div>';
   });
-  return h + '</div>';
+  return h + '</div>' + moreBtn('led', 100, rows.length);
 }
 
 /* ---------- الآجل ---------- */
@@ -832,26 +969,27 @@ function scrPerson(id){
   h += '<div class="row2"><button class="btn" onclick="A.settleSheet(\'' + id + '\')">' + (recv ? 'تحصيل' : 'سداد') + '</button><button class="btn sec" onclick="A.debtAddSheet(\'' + p.kind + '\',\'' + id + '\')">+ إضافة مبلغ</button></div>';
   h += '<div class="sec-title">السجل</div><div class="list">';
   if (!p.history.length) h += '<div class="item mut">مفيش حركات.</div>';
-  p.history.slice().reverse().forEach(function(x){
+  var hist = p.history.slice().reverse();
+  hist.slice(0, pg('per', 100)).forEach(function(x){
     var click = x.src.t === 'shift' ? 'location.hash=\'#/shift/view/' + x.src.id + '\'' : x.src.t === 'tx' ? 'A.editTx(\'' + x.src.id + '\')' : 'A.personSheet(\'' + id + '\')';
     h += '<div class="item" onclick="' + click + '"><div class="main"><div class="ttl" style="font-weight:600">' + esc(x.desc) + '</div><div class="sub">' + esc(x.date) + '</div></div><div class="amt">' + SN(x.amount) + '</div></div>';
   });
-  h += '</div><button class="btn sec" onclick="A.personSheet(\'' + id + '\')">تعديل الاسم / الملاحظة / الرصيد الافتتاحي</button>';
+  h += '</div>' + moreBtn('per', 100, hist.length) + '<button class="btn sec" onclick="A.personSheet(\'' + id + '\')">تعديل الاسم / الملاحظة / الرصيد الافتتاحي</button>';
   return h;
 }
 
 /* ---------- الفروقات ---------- */
 function scrDiffs(tab){
-  setTitle('الفروقات');
+  setTitle('الفروقات', backBtn());
   var list = C.diffs.filter(function(d){ return tab === 'open' ? !d.closed : d.closed; });
   var h = '<div class="tabs"><a href="#/diffs/open" class="' + (tab === 'open' ? 'on' : '') + '">مفتوحة (' + C.openDiffs + ')</a><a href="#/diffs/closed" class="' + (tab !== 'open' ? 'on' : '') + '">مقفولة</a></div>';
   h += '<div class="mut" style="margin:0 4px 10px">أي فرق أكبر من ' + fmt(C.tol) + ' جنيه بيظهر هنا.</div>';
   if (!list.length) return h + '<div class="card mut">' + (tab === 'open' ? 'مفيش فروقات مفتوحة.' : 'مفيش فروقات مقفولة.') + '</div>';
   h += '<div class="list">';
-  list.forEach(function(d){
+  list.slice(0, pg('diffs', 100)).forEach(function(d){
     h += '<div class="item" onclick="A.diffSheet(\'' + esc(d.key) + '\')"><div class="main"><div class="ttl">' + esc(d.label) + '</div><div class="sub">' + esc(d.date) + ' · متوقع ' + fmt(d.expected) + ' · فعلي ' + fmt(d.actual) + '</div>' + (d.reason ? '<div class="sub">السبب: ' + esc(d.reason) + '</div>' : '') + '</div><div class="amt">' + SN(d.diff) + '</div></div>';
   });
-  return h + '</div>';
+  return h + '</div>' + moreBtn('diffs', 100, list.length);
 }
 
 /* ---------- التقارير ---------- */
@@ -868,7 +1006,7 @@ function repRange(){
   }
 }
 function scrReports(){
-  setTitle('التقارير');
+  setTitle('التقارير', backBtn());
   var ps = [['today','النهارده'],['yesterday','امبارح'],['week','الأسبوع ده'],['last7','آخر 7 أيام'],['month','الشهر ده'],['custom','فترة']];
   var h = '<div class="tabs noprint">' + ps.map(function(p){ return '<button class="' + (REP.p === p[0] ? 'on' : '') + '" onclick="A.repP(\'' + p[0] + '\')">' + p[1] + '</button>'; }).join('') + '</div>';
   if (REP.p === 'custom') { var r = repRange(); h += '<div class="card noprint grid"><div><label>من</label><input type="date" value="' + r[0] + '" onchange="REP.from=this.value;renderReport()"></div><div><label>إلى</label><input type="date" value="' + r[1] + '" onchange="REP.to=this.value;renderReport()"></div></div>'; }
@@ -905,24 +1043,30 @@ function renderReport(){
 }
 
 /* ---------- المزيد والإعدادات ---------- */
+function moreItem(href, ttl, sub, extra){ return '<div class="item" onclick="location.hash=\'' + href + '\'"><div class="main"><div class="ttl">' + ttl + '</div>' + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>' + (extra || '') + '</div>'; }
 function scrMore(){
   setTitle('المزيد');
-  var h = '<div class="list">';
-  h += '<div class="item" onclick="location.hash=\'#/insta\'"><div class="main"><div class="ttl">انستا باي</div><div class="sub">رصيد ' + fmt(C.insta.balance) + '</div></div></div>';
-  h += '<div class="item" onclick="location.hash=\'#/diffs\'"><div class="main"><div class="ttl">الفروقات المفتوحة</div><div class="sub">' + C.openDiffs + ' فرق</div></div>' + (C.openDiffs ? '<span class="badge b-bad">' + C.openDiffs + '</span>' : '') + '</div>';
-  h += '<div class="item" onclick="location.hash=\'#/reports\'"><div class="main"><div class="ttl">التقارير وتقرير المحاسب</div></div></div>';
-  h += '<div class="item" onclick="location.hash=\'#/settings\'"><div class="main"><div class="ttl">الإعدادات والنسخ الاحتياطي</div></div></div>';
+  var h = '<div class="sec-title">الحسابات</div><div class="list">';
+  h += moreItem('#/insta', 'انستا باي', 'رصيد ' + fmt(C.insta.balance));
+  h += moreItem('#/diffs', 'الفروقات', C.openDiffs ? C.openDiffs + ' مفتوح' : 'مفيش فروقات مفتوحة', C.openDiffs ? '<span class="badge b-bad">' + C.openDiffs + '</span>' : '');
+  h += moreItem('#/reports', 'التقارير وتقرير المحاسب', 'النهارده، الأسبوع، الشهر، Excel');
+  h += '</div><div class="sec-title">البيانات</div><div class="list">';
+  var nb = needsBackup();
+  h += '<div class="item" onclick="A.backup()"><div class="main"><div class="ttl">اعمل نسخة احتياطية</div><div class="sub">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleDateString('ar-EG') : 'لسه ماعملتش نسخة') + '</div></div>' + (nb ? '<span class="badge b-amb">مهم</span>' : '') + '</div>';
+  h += moreItem('#/snaps', 'النسخ التلقائية', 'الموبايل بيحفظ نسخة كل يوم وقبل أي مسح');
+  h += moreItem('#/settings', 'الإعدادات', 'الموظفين، الفكّة، أنواع العمليات، الأرصدة الافتتاحية');
   return h + '</div><div class="mut" style="text-align:center">البيانات محفوظة على الجهاز ده بس، ومن غير نت.</div>';
 }
 function scrSettings(){
-  setTitle('الإعدادات');
+  setTitle('الإعدادات', backBtn());
   var st = S.settings, h = '';
-  h += '<div class="card"><h3>النسخ الاحتياطي</h3><div class="mut">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleString('ar-EG') : 'لسه ماعملتش نسخة') + '</div>';
-  h += '<button class="btn" onclick="A.backup(\'share\')">نسخة احتياطية (مشاركة لواتساب/درايف)</button><button class="btn sec" onclick="A.backup(\'download\')">نسخة احتياطية (تنزيل ملف)</button><button class="btn sec" onclick="A.importPick()">استرجاع من ملف</button>';
+  h += '<div class="card"><h3>النسخ الاحتياطي والتصدير</h3><div class="mut">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleString('ar-EG') : 'لسه ماعملتش نسخة') + '</div>';
+  h += '<button class="btn" onclick="A.backup(\'share\')">نسخة احتياطية (مشاركة لواتساب/درايف)</button><button class="btn sec" onclick="A.backup(\'download\')">نسخة احتياطية (تنزيل ملف)</button><button class="btn sec" onclick="A.importPick()">استرجاع من ملف</button><button class="btn sec" onclick="location.hash=\'#/snaps\'">النسخ التلقائية جوه الموبايل</button>';
   h += '<button class="btn sec" onclick="A.exportXlsx()">تصدير كل البيانات Excel</button><div class="row2"><select id="csv-sheet"><option value="3">العمليات</option><option value="2">الشفتات والأدراج</option><option value="4">الخزنة</option><option value="5">انستا باي</option><option value="6">الآجل</option><option value="7">حركات الآجل</option><option value="8">الفروقات</option><option value="1">الأيام</option></select><button class="btn sec" style="margin:0" onclick="A.exportCsv()">تصدير CSV</button></div></div>';
   h += '<div class="card"><h3>الموظفين</h3><div class="list" style="box-shadow:none;border:1px solid var(--bd)">' + (st.employees.length ? st.employees.map(function(e, i){ return '<div class="item"><div class="main">' + esc(e) + '</div><button class="btn sm red" onclick="A.delEmp(' + i + ')">مسح</button></div>'; }).join('') : '<div class="item mut">مفيش أسماء</div>') + '</div><div class="row2"><input id="new-emp" placeholder="اسم موظف جديد"><button class="btn sec" style="margin:0" onclick="A.addEmp()">إضافة</button></div></div>';
   h += '<div class="card"><h3>أرقام ثابتة</h3><label>الفكّة اللي بتفضل في درج الكاشير</label>' + numInput('set-float', st.float, '200', 'onchange="A.setNum(\'float\',this)"') + '<div class="mut">التغيير بيطبّق على الشفتات الجديدة بس.</div><label>حد الفرق الطبيعي (جنيه)</label>' + numInput('set-tol', st.tolerance, '5', 'onchange="A.setNum(\'tolerance\',this)"') + '</div>';
-  h += '<div class="card"><h3>أنواع العمليات</h3><div class="mut">الإشارة بتحدد العملية بتزوّد ولا بتقلّل المكنة والدرج. أي تعديل بيعيد حساب كل الشفتات.</div>';
+  h += '<div class="card"><h3>الأرصدة الافتتاحية</h3><div class="mut">من ' + esc(S.opening.date) + '. أي تعديل فيها بيعيد حساب كل حاجة.</div><button class="btn sec" onclick="location.hash=\'#/setup\'">تعديل الأرصدة الافتتاحية</button></div>';
+  h += '<details class="card"' + (A._typesOpen ? ' open' : '') + ' ontoggle="A._typesOpen=this.open"><summary>أنواع العمليات (' + st.opTypes.length + ')</summary><div class="mut">الإشارة بتحدد العملية بتزوّد ولا بتقلّل المكنة والدرج. أي تعديل بيعيد حساب كل الشفتات.</div>';
   st.opTypes.forEach(function(t, i){
     var sel = function(f, opts){ return '<select onchange="A.tset(' + i + ',\'' + f + '\',this.value)">' + opts.map(function(o){ return '<option value="' + o[0] + '"' + (String(t[f]) === String(o[0]) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; };
     var signs = [[1,'+ بتزوّد'],[-1,'− بتقلّل'],[0,'0 مالهاش دعوة']];
@@ -934,12 +1078,25 @@ function scrSettings(){
     h += '<label class="check"><input type="checkbox"' + (t.hidden ? ' checked' : '') + ' onchange="A.tset(' + i + ',\'hidden\',this.checked)"> مخفي من قائمة العمليات</label>';
     h += '<button class="btn sm red" onclick="A.delType(' + i + ')">مسح النوع</button></div>';
   });
-  h += '<button class="btn sec" onclick="A.addType()">+ نوع عملية جديد</button><button class="btn sm sec" onclick="A.resetTypes()">رجّع الأنواع الافتراضية</button></div>';
-  h += '<div class="card"><h3>الأرصدة الافتتاحية</h3><button class="btn sec" onclick="location.hash=\'#/setup\'">تعديل الأرصدة الافتتاحية</button></div>';
-  h += '<div class="card"><h3>مسح كل البيانات</h3><div class="mut">اعمل نسخة احتياطية الأول.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
+  h += '<button class="btn sec" onclick="A.addType()">+ نوع عملية جديد</button><button class="btn sm sec" onclick="A.resetTypes()">رجّع الأنواع الافتراضية</button></details>';
+  h += '<div class="card"><h3>مسح كل البيانات</h3><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.1</div>';
   return h;
+}
+function scrSnaps(){
+  setTitle('النسخ التلقائية', backBtn());
+  var h = '<div class="card"><div>الموبايل بيحفظ لوحده نسخة من البيانات كل يوم (آخر ' + SNAP_DAILY + ' أيام)، ونسخة قبل أي مسح أو تعديل كبير (آخر ' + SNAP_BEFORE + '). دوس على أي نسخة ترجع لها.</div><div class="mut" style="margin-top:6px">النسخ دي جوه الموبايل بس. لو الموبايل ضاع أو التطبيق اتمسح بتروح، فخلي النسخة الاحتياطية اللي بتبعتها لواتساب أو درايف منتظمة.</div></div>';
+  return h + '<div id="snaps-list" class="card mut">بدوّر...</div>';
+}
+function snapsHtml(list){
+  return '<div class="list" style="box-shadow:none;border:1px solid var(--bd);margin:0">' + list.slice().sort(function(a, b){ return b.at - a.at; }).map(function(x){
+    return '<div class="item" onclick="A.snapOpen(\'' + esc(x.id) + '\')"><div class="main"><div class="ttl">' + esc(new Date(x.at).toLocaleString('ar-EG')) + '</div><div class="sub">' + esc(x.reason) + ' · ' + x.shifts + ' شفت' + (x.last ? ' · آخر شفت ' + esc(x.last) : '') + '</div></div></div>';
+  }).join('') + '</div>';
+}
+function fillSnaps(){
+  snapList().then(function(list){ var el = $('#snaps-list'); if (!el) return; el.className = list.length ? '' : 'card mut'; el.innerHTML = list.length ? snapsHtml(list) : (Store.db ? 'لسه مفيش نسخ.' : 'النسخ التلقائية مش متاحة على المتصفح ده.'); });
 }
 
 /* ---------- الملفات ---------- */
@@ -962,6 +1119,9 @@ var XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.she
 
 /* ---------- الأفعال ---------- */
 var A = {
+  /* تنقل */
+  more: function(key, step){ PG[key] = pg(key, step) + step; render(true); },
+  sf: function(k, v){ SF[k] = v; PG.shifts = 0; render(); },
   /* إعداد */
   addPRow: function(k){
     var c = $('#rows-' + k); if (!c) return;
@@ -971,27 +1131,32 @@ var A = {
   },
   saveSetup: function(){
     var bad = false;
-    function v(id){ var el = $('#' + id); if (!el) return 0; var x = parseNum(el.value); if (isNaN(x)) { bad = true; el.style.borderColor = 'red'; return 0; } return x || 0; }
-    var o = S.opening;
+    function v(id){ var el = $('#' + id); if (!el) return 0; var x = parseNum(el.value); el.style.borderColor = ''; if (isNaN(x)) { bad = true; el.style.borderColor = 'red'; return 0; } return x || 0; }
+    var o = E.clone(S.opening), first = !S.setup, ppl = [], emps = null;
     o.date = $('#o-date').value || today(); o.safe = v('o-safe'); o.insta = v('o-insta');
     E.DRAWERS.forEach(function(d){ o.drawers[d.id] = {drawer: v('o-' + d.id + '-drawer')}; if (d.hasBal) o.drawers[d.id].bal = v('o-' + d.id + '-bal'); });
-    if (!S.setup) {
-      S.settings.employees = ($('#o-emps').value || '').split('\n').map(function(x){ return x.trim(); }).filter(Boolean);
+    if (first) {
+      emps = ($('#o-emps').value || '').split('\n').map(function(x){ return x.trim(); }).filter(Boolean);
       ['recv','pay'].forEach(function(k){
         document.querySelectorAll('#rows-' + k + ' .prow').forEach(function(row){
           var nm = row.querySelector('.pn').value.trim(); if (!nm) return;
-          var amt = parseNum(row.querySelector('.pa').value); if (isNaN(amt)) { bad = true; return; }
-          S.people.push({id: uid(), name: nm, kind: k, note: row.querySelector('.pt').value.trim(), opening: amt || 0});
+          var pa = row.querySelector('.pa'), amt = parseNum(pa.value); pa.style.borderColor = ''; if (isNaN(amt)) { bad = true; pa.style.borderColor = 'red'; return; }
+          ppl.push({id: uid(), name: nm, kind: k, note: row.querySelector('.pt').value.trim(), opening: amt || 0});
         });
       });
     }
-    if (bad) { alert('في رقم مكتوب غلط، صلّحه الأول.'); return; }
-    var first = !S.setup; S.setup = true;
+    if (bad) { alert('في رقم مكتوب غلط (معلّم بالأحمر)، صلّحه الأول.'); return; }
+    var firstShift = S.shifts.map(function(x){ return x.date; }).sort()[0];
+    if (!first && firstShift && o.date > firstShift && !confirm('تاريخ الأرصدة الافتتاحية (' + o.date + ') بعد أول شفت متسجّل (' + firstShift + '). تكمّل؟')) return;
+    if (!first) snapshot('قبل تعديل الأرصدة الافتتاحية');
+    S.opening = o;
+    if (first) { S.settings.employees = emps; S.people = S.people.concat(ppl); }
+    S.setup = true;
     commit(first ? 'تمام، ابدأ سجّل الشفتات' : 'اتحفظت الأرصدة الافتتاحية').then(function(){ location.hash = '#/home'; });
   },
 
   /* مسودة الشفت */
-  df: function(path, val, rerun){ setPath(D, path, val); saveDraft(); if (rerun) liveShift(); },
+  df: function(path, val, rerun){ setPath(D, path, val); saveDraft(); if (rerun) liveShiftNow(); },
   dn: function(path, el){ var x = parseNum(el.value); el.style.borderColor = isNaN(x) ? 'red' : ''; if (isNaN(x)) return; setPath(D, path, x); saveDraft(); liveShift(); },
   cancelShift: function(){ var wasNew = D && D.isNew; D = null; location.hash = wasNew ? '#/home' : '#/shifts'; },
   discardDraft: function(){ if (!confirm('تمسح المسودة دي؟')) return; clearDraft(); D = null; location.hash = '#/home'; },
@@ -1036,24 +1201,38 @@ var A = {
     var m = t.m === 0 ? null : parseNum($('#op-m').value), d = t.d === 0 ? null : parseNum($('#op-d').value);
     if (isNaN(m) || isNaN(d)) { alert('في مبلغ مكتوب غلط.'); return; }
     if (!m && !d) { alert('اكتب المبلغ.'); return; }
+    if ((m || 0) < 0 || (d || 0) < 0) { if (!confirm('فيه مبلغ بالسالب. نوع العملية هو اللي بيحدد بتزوّد ولا بتقلّل، فاكتب المبلغ من غير سالب عادةً. تحفظه كده؟')) return; }
+    if (Math.abs(m || 0) > 1000000 || Math.abs(d || 0) > 1000000) { if (!confirm('المبلغ ده كبير أوي (أكتر من مليون). متأكد إنه مظبوط؟')) return; }
     var pid = null;
     if (t.effect === 'recv_add' || t.effect === 'pay_add') {
       var nm = $('#op-p').value.trim(); if (!nm) { alert('اكتب الاسم.'); return; }
       pid = findOrCreatePerson(nm, t.effect === 'recv_add' ? 'recv' : 'pay');
-      Store.set('state', S);
+      persist();
     }
     var op = {id: OP.id, type: t.id, drawer: $('#op-drawer').value, m: m, d: d, details: $('#op-x').value.trim(), personId: pid};
     var i = D.ops.findIndex(function(o){ return o.id === op.id; });
     if (i >= 0) D.ops[i] = op; else D.ops.push(op);
     LAST.type = op.type; LAST.drawer = op.drawer;
-    saveDraft(); liveShift();
+    saveDraft(); liveShiftNow();
     if (again) { A.opSheet(); toast('اتضافت'); } else closeSheet();
   },
-  delOp: function(id){ if (!confirm('تمسح العملية دي؟')) return; D.ops = D.ops.filter(function(o){ return o.id !== id; }); saveDraft(); liveShift(); },
+  delOp: function(id){ if (!confirm('تمسح العملية دي؟')) return; D.ops = D.ops.filter(function(o){ return o.id !== id; }); saveDraft(); liveShiftNow(); },
   reviewShift: function(){
+    if (!D.date || !/^\d{4}-\d{2}-\d{2}$/.test(D.date)) { alert('اختار تاريخ الشفت.'); return; }
     var s = draftCalc();
     var h = '<h2>مراجعة الشفت</h2><div class="mut">' + esc(D.date) + ' — ' + esc(D.employee || 'بدون اسم') + '</div>';
     if (!D.employee) h += '<div class="notice n-amb">مفيش اسم موظف.</div>';
+    if (D.date > today()) h += '<div class="notice n-amb">تاريخ الشفت ده في المستقبل (' + esc(D.date) + '). اتأكد منه.</div>';
+    if (D.date < S.opening.date) h += '<div class="notice n-red">تاريخ الشفت قبل تاريخ الأرصدة الافتتاحية (' + esc(S.opening.date) + '). اتأكد منه.</div>';
+    var dup = S.shifts.filter(function(x){ return x.id !== D.id && x.date === D.date && (x.employee || '') === (D.employee || ''); }).length;
+    if (dup) h += '<div class="notice n-amb">فيه شفت تاني متسجّل لنفس الموظف في نفس اليوم. اتأكد إنك مش بتسجّله مرتين.</div>';
+    var later = laterShifts(D);
+    if (later) h += '<div class="notice n-amb">فيه ' + later + ' شفت بعد الشفت ده. بعد الحفظ هيتعاد حسابهم وأرصدتهم ممكن تتغيّر.</div>';
+    var huge = [], neg = [];
+    E.DRAWERS.forEach(function(d){ var a = D.actual[d.id] || {}; ['drawer','bal'].forEach(function(f){ var v = a[f]; if (v === null || v === undefined || v === '') return; if (Math.abs(v) > 1000000) huge.push(d.name); if (f === 'drawer' && v < 0) neg.push(d.name); }); });
+    if (Math.abs(E.n(D.systemSales)) > 1000000) huge.push('مبيعات المحل');
+    if (huge.length) h += '<div class="notice n-red">أرقام كبيرة أوي (أكتر من مليون) في: ' + esc(huge.join('، ')) + '. اتأكد إنك ماكتبتش صفر زيادة.</div>';
+    if (neg.length) h += '<div class="notice n-red">درج بالسالب في: ' + esc(neg.join('، ')) + '.</div>';
     if (s.missing.length) h += '<div class="notice n-amb">خانات فاضية واتحسبت صفر: ' + esc(s.missing.join('، ')) + '</div>';
     if (s.bigDiffs) h += '<div class="notice n-red">فيه ' + s.bigDiffs + ' فرق أكبر من ' + fmt(C.tol) + ' جنيه، هيتضافوا للفروقات المفتوحة.</div>';
     h += shiftReviewHtml(s);
@@ -1062,6 +1241,7 @@ var A = {
   },
   saveShift: function(){
     var sh = E.clone(D); var isNew = sh.isNew; delete sh.isNew;
+    if (!isNew || laterShifts(sh)) snapshot(isNew ? 'قبل إضافة شفت بتاريخ قديم' : 'قبل تعديل شفت');
     var i = S.shifts.findIndex(function(x){ return x.id === sh.id; });
     if (i >= 0) S.shifts[i] = sh; else S.shifts.push(sh);
     if (isNew) clearDraft();
@@ -1069,7 +1249,9 @@ var A = {
     commit('اتحفظ الشفت').then(function(){ location.hash = '#/shift/view/' + sh.id; });
   },
   deleteShift: function(id){
-    if (!confirm('تمسح الشفت ده؟ كل الأرصدة اللي بعده هتتحسب من جديد.')) return;
+    var cs = C.shiftById[id], later = cs ? laterShifts(cs) : 0;
+    if (!confirm('تمسح الشفت ده' + (cs ? ' (' + cs.date + ' — ' + (cs.employee || 'بدون اسم') + ')' : '') + '؟' + (later ? ' فيه ' + later + ' شفت بعده هيتعاد حسابهم.' : '') + ' هتلاقي نسخة من قبل المسح في النسخ التلقائية.')) return;
+    snapshot('قبل مسح شفت');
     S.shifts = S.shifts.filter(function(x){ return x.id !== id; });
     Object.keys(S.diffNotes).forEach(function(k){ if (k.indexOf(id + '|') === 0) delete S.diffNotes[k]; });
     D = null; commit('اتمسح الشفت').then(function(){ location.hash = '#/shifts'; });
@@ -1101,8 +1283,12 @@ var A = {
     else w.style.display = 'none';
     if (kind === 'count') {
       var id = $('#tx-id').value, date = $('#tx-date').value || today();
-      var st = Object.assign({}, S, {tx: S.tx.filter(function(x){ return x.id !== id; })});
-      var c = E.compute(st), bal = Reports.balanceAt(acct === 'safe' ? c.safe : c.insta, date);
+      var key = acct + '|' + id + '|' + date + '|' + REV, cc = A._cnt || {};
+      if (cc.key !== key) {
+        var st = Object.assign({}, S, {tx: S.tx.filter(function(x){ return x.id !== id; })}), c = E.compute(st);
+        A._cnt = cc = {key: key, bal: Reports.balanceAt(acct === 'safe' ? c.safe : c.insta, date)};
+      }
+      var bal = cc.bal;
       var act = parseNum($('#tx-actual').value), x = '<div><span>الرصيد المحسوب لحد ' + esc(date) + '</span><b>' + N(bal) + '</b></div>';
       if (act !== null && !isNaN(act)) { var df = E.r2(act - bal); x += '<div><span>الفرق</span><span>' + SN(df) + ' ' + badge(df, Math.abs(df) <= C.tol) + '</span></div>'; }
       $('#tx-cnt').innerHTML = x;
@@ -1111,14 +1297,16 @@ var A = {
   txSave: function(){
     var acct = $('#tx-acct').value, id = $('#tx-id').value, kind = $('#tx-kind').value, K = E.TX_KINDS[acct][kind];
     var t = id ? S.tx.find(function(x){ return x.id === id; }) : {id: uid(), ts: Date.now(), acct: acct};
+    if (!$('#tx-date').value) { alert('اختار التاريخ.'); return; }
+    if (id) snapshot('قبل تعديل حركة');
     t.kind = kind; t.date = $('#tx-date').value || today(); t.desc = $('#tx-desc').value.trim();
     if (kind === 'count') { var a = parseNum($('#tx-actual').value); if (a === null || isNaN(a)) { alert('اكتب المبلغ الفعلي.'); return; } t.actual = a; t.amount = null; }
-    else { var m = parseNum($('#tx-amt').value); if (!m || isNaN(m)) { alert('اكتب المبلغ.'); return; } if (m < 0) { alert('اكتب المبلغ من غير سالب، النوع هو اللي بيحدد داخل ولا خارج.'); return; } t.amount = m; }
+    else { var m = parseNum($('#tx-amt').value); if (!m || isNaN(m)) { alert('اكتب المبلغ.'); return; } if (m > 1000000 && !confirm('المبلغ ده كبير أوي (أكتر من مليون). متأكد؟')) return; if (m < 0) { alert('اكتب المبلغ من غير سالب، النوع هو اللي بيحدد داخل ولا خارج.'); return; } t.amount = m; }
     if (K.debt) { var nm = $('#tx-p').value.trim(); if (!nm) { alert('اكتب الاسم.'); return; } t.personId = findOrCreatePerson(nm, K.debt.kind); } else t.personId = null;
     if (!id) S.tx.push(t);
     closeSheet(); commit('اتحفظت');
   },
-  txDel: function(id){ if (!confirm('تمسح الحركة دي؟')) return; S.tx = S.tx.filter(function(x){ return x.id !== id; }); Object.keys(S.diffNotes).forEach(function(k){ if (k === 'tx|' + id) delete S.diffNotes[k]; }); closeSheet(); commit('اتمسحت'); },
+  txDel: function(id){ if (!confirm('تمسح الحركة دي؟')) return; snapshot('قبل مسح حركة'); S.tx = S.tx.filter(function(x){ return x.id !== id; }); Object.keys(S.diffNotes).forEach(function(k){ if (k === 'tx|' + id) delete S.diffNotes[k]; }); closeSheet(); commit('اتمسحت'); },
   editTx: function(id){ var t = S.tx.find(function(x){ return x.id === id; }); if (!t) return; if (t.acct === 'debt') A.debtTxSheet(id); else A.txSheet(t.acct, id); },
   debtAddSheet: function(kind, pid){
     var recv = kind === 'recv';
@@ -1158,7 +1346,7 @@ var A = {
     h += '<button class="btn" onclick="A.debtTxSave(\'' + id + '\')">حفظ</button><button class="btn red" onclick="A.txDel(\'' + id + '\')">مسح</button><button class="btn sec" onclick="closeSheet()">إلغاء</button>';
     openSheet(h);
   },
-  debtTxSave: function(id){ var t = S.tx.find(function(x){ return x.id === id; }), a = parseNum($('#dt-amt').value); if (!a || isNaN(a) || a < 0) { alert('اكتب المبلغ.'); return; } t.amount = a; t.date = $('#dt-date').value || t.date; t.desc = $('#dt-desc').value.trim(); closeSheet(); commit('اتحفظ'); },
+  debtTxSave: function(id){ var t = S.tx.find(function(x){ return x.id === id; }), a = parseNum($('#dt-amt').value); if (!a || isNaN(a) || a < 0) { alert('اكتب المبلغ.'); return; } snapshot('قبل تعديل حركة'); t.amount = a; t.date = $('#dt-date').value || t.date; t.desc = $('#dt-desc').value.trim(); closeSheet(); commit('اتحفظ'); },
   personSheet: function(pid){
     var p = S.people.find(function(x){ return x.id === pid; });
     var h = '<h2>تعديل</h2><label>الاسم</label><input id="ps-name" value="' + esc(p.name) + '"><label>ملاحظة</label><input id="ps-note" value="' + esc(p.note) + '"><label>الرصيد الافتتاحي</label>' + numInput('ps-open', p.opening);
@@ -1170,6 +1358,7 @@ var A = {
     var used = S.tx.some(function(t){ return t.personId === pid; }) || S.shifts.some(function(s){ return (s.ops || []).some(function(o){ return o.personId === pid; }); });
     if (used) { alert('الاسم ده عليه حركات. امسح الحركات الأول أو سيبه.'); return; }
     if (!confirm('تمسح الاسم ده؟')) return;
+    snapshot('قبل مسح اسم');
     var k = S.people.find(function(x){ return x.id === pid; }).kind;
     S.people = S.people.filter(function(x){ return x.id !== pid; }); closeSheet(); commit('اتمسح').then(function(){ location.hash = '#/debts/' + k; });
   },
@@ -1203,18 +1392,20 @@ var A = {
   /* الإعدادات */
   addEmp: function(){ var v = $('#new-emp').value.trim(); if (!v) return; S.settings.employees.push(v); commit('اتضاف'); },
   delEmp: function(i){ if (!confirm('تمسح ' + S.settings.employees[i] + '؟ الشفتات القديمة بتفضل باسمه.')) return; S.settings.employees.splice(i, 1); commit(); },
-  setNum: function(k, el){ var x = parseNum(el.value); if (x === null || isNaN(x) || x < 0) { alert('الرقم غلط.'); return; } S.settings[k] = x; commit('اتحفظ'); },
-  tset: function(i, f, v){ var t = S.settings.opTypes[i]; if (f === 'm' || f === 'd') v = Number(v); if (f === 'name') { v = String(v).trim(); if (!v) return; } t[f] = v; commit('اتحفظ'); },
+  setNum: function(k, el){ var x = parseNum(el.value); if (x === null || isNaN(x) || x < 0) { alert('الرقم غلط.'); return; } if (S.settings[k] === x) return; snapshot('قبل تعديل الإعدادات'); S.settings[k] = x; commit('اتحفظ'); },
+  tset: function(i, f, v){ var t = S.settings.opTypes[i]; if (f === 'm' || f === 'd') v = Number(v); if (f === 'name') { v = String(v).trim(); if (!v) return; } snapshot('قبل تعديل أنواع العمليات'); t[f] = v; commit('اتحفظ'); },
   addType: function(){ S.settings.opTypes.push({id: 't' + uid(), name: 'نوع جديد', m: 0, d: 1, profit: false, effect: 'none', cat: 'none', scope: 'all'}); commit('اتضاف نوع جديد تحت'); },
   delType: function(i){
     var t = S.settings.opTypes[i];
     var used = S.shifts.some(function(s){ return (s.ops || []).some(function(o){ return o.type === t.id; }); });
     if (used) { alert('النوع ده مستخدم في شفتات. تقدر تعلّم عليه "مخفي" بدل ما تمسحه.'); return; }
     if (!confirm('تمسح نوع "' + t.name + '"؟')) return;
+    snapshot('قبل تعديل أنواع العمليات');
     S.settings.opTypes.splice(i, 1); commit('اتمسح');
   },
   resetTypes: function(){
     if (!confirm('ترجّع الأنواع الافتراضية؟ الأنواع اللي ضفتها بنفسك وعليها عمليات هتفضل.')) return;
+    snapshot('قبل تعديل أنواع العمليات');
     var used = {}; S.shifts.forEach(function(s){ (s.ops || []).forEach(function(o){ used[o.type] = 1; }); });
     var def = E.clone(E.DEFAULT_TYPES), ids = {}; def.forEach(function(t){ ids[t.id] = 1; });
     S.settings.opTypes.forEach(function(t){ if (!ids[t.id] && used[t.id]) def.push(t); });
@@ -1223,7 +1414,7 @@ var A = {
   backup: function(mode){
     var data = JSON.stringify({app: 'market-accounts', exportedAt: new Date().toISOString(), state: S});
     var name = 'نسخة-حسابات-الماركت-' + today() + '.json';
-    deliver(new Blob([data], {type: 'application/json'}), name, mode || 'share', 'نسخة احتياطية').then(function(ok){ if (ok) { S.meta.lastBackup = Date.now(); commit('اتعملت النسخة الاحتياطية'); } });
+    deliver(new Blob([data], {type: 'application/json'}), name, mode || 'share', 'نسخة احتياطية').then(function(ok){ if (ok) { S.meta.lastBackup = Date.now(); S.meta.shiftsAtBackup = S.shifts.length; commit('اتعملت النسخة الاحتياطية'); } });
   },
   importPick: function(){
     var inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
@@ -1233,14 +1424,40 @@ var A = {
       rd.onload = function(){
         var obj; try { obj = JSON.parse(rd.result); } catch (e) { alert('الملف ده مش نسخة احتياطية سليمة.'); return; }
         var st = obj && obj.state ? obj.state : obj;
-        if (!st || !st.settings || !Array.isArray(st.shifts)) { alert('الملف ده مش نسخة احتياطية من التطبيق ده.'); return; }
-        if (!confirm('هيتمسح كل اللي على الموبايل دلوقتي ويتحط مكانه النسخة دي (' + st.shifts.length + ' شفت). تكمّل؟')) return;
-        S = E.migrate(st); S.setup = true; D = null; clearDraft();
-        commit('اترجعت النسخة الاحتياطية').then(function(){ location.hash = '#/home'; });
+        A.restoreAsk(st, obj && obj.exportedAt ? new Date(obj.exportedAt).toLocaleString('ar-EG') : '', 'الملف');
       };
       rd.readAsText(f);
     };
     inp.click();
+  },
+  // بيوري ملخص النسخة قبل ما يرجّعها، وبياخد نسخة من البيانات الحالية الأول
+  restoreAsk: function(st, when, src){
+    if (!validState(st)) { alert('ده مش نسخة احتياطية من التطبيق ده.'); return; }
+    var m; try { m = E.migrate(E.clone(st)); E.compute(m); } catch (e) { alert('النسخة دي فيها بيانات بايظة ومش هينفع ترجع: ' + (e && e.message || e)); return; }
+    var ds = m.shifts.map(function(x){ return x.date; }).sort();
+    A._restore = m;
+    var h = '<h2>ترجّع ' + (src === 'الملف' ? 'النسخة من الملف' : 'النسخة دي') + '؟</h2>';
+    h += '<div class="live">' + (when ? '<div><span>اتعملت</span><b>' + esc(when) + '</b></div>' : '') + '<div><span>الشفتات</span><b>' + m.shifts.length + '</b></div>' + (ds.length ? '<div><span>من</span><b>' + esc(ds[0]) + '</b></div><div><span>لحد</span><b>' + esc(ds[ds.length - 1]) + '</b></div>' : '') + '<div><span>حركات الخزنة والآجل</span><b>' + m.tx.length + '</b></div><div><span>أسماء الآجل</span><b>' + m.people.length + '</b></div></div>';
+    h += '<div class="notice n-amb" style="margin-top:10px">البيانات اللي على الموبايل دلوقتي هتتشال ويتحط مكانها النسخة دي.' + (S ? ' هحفظ نسخة من الحالية الأول في النسخ التلقائية لو احتجت ترجع.' : '') + '</div>';
+    h += '<button class="btn" onclick="A.restoreApply()">أيوه، رجّع النسخة دي</button><button class="btn sec" onclick="closeSheet()">إلغاء</button>';
+    openSheet(h);
+  },
+  restoreApply: function(){
+    var m = A._restore; if (!m) return; A._restore = null;
+    var go = function(){ S = m; S.setup = true; D = null; clearDraft(); RECOVERY = null; closeSheet(); commit('اترجعت النسخة').then(function(){ location.hash = '#/home'; }); };
+    if (S && RECOVERY === null) snapshot('قبل الرجوع لنسخة').then(go);
+    else Store.get('rev').then(function(r){ REV = Number(r) || 0; go(); }, go);
+  },
+  snapOpen: function(id){
+    Store.get(id).then(function(st){
+      if (!st) { alert('النسخة دي مش موجودة.'); return; }
+      snapList().then(function(list){ var x = list.find(function(y){ return y.id === id; }); A.restoreAsk(st, x ? new Date(x.at).toLocaleString('ar-EG') + ' · ' + x.reason : '', 'snap'); });
+    }).catch(function(e){ alert('مش قادر أقرا النسخة دي: ' + e); });
+  },
+  freshStart: function(){
+    if (!confirm('هتبدأ من الأول والبيانات اللي مش مقروءة هتتمسح. متأكد؟')) return;
+    if (prompt('اكتب كلمة: مسح') !== 'مسح') return;
+    Store.get('rev').then(function(r){ REV = Number(r) || 0; }, function(){}).then(function(){ S = E.defaultState(); D = null; clearDraft(); RECOVERY = null; commit().then(function(){ location.hash = '#/setup'; render(); }); });
   },
   exportXlsx: function(){ var bytes = Xlsx.build(Reports.sheets(S, C, null, null)); deliver(new Blob([bytes], {type: XLSX_TYPE}), 'حسابات-الماركت-كاملة-' + today() + '.xlsx', 'download'); },
   exportCsv: function(){
@@ -1250,18 +1467,38 @@ var A = {
   wipe: function(){
     if (!confirm('هيتمسح كل حاجة من الموبايل ده. عملت نسخة احتياطية؟')) return;
     if (prompt('اكتب كلمة: مسح') !== 'مسح') return;
+    snapshot('قبل مسح كل البيانات');
     S = E.defaultState(); D = null; clearDraft(); commit('اتمسحت البيانات').then(function(){ location.hash = '#/setup'; });
   }
 };
 function setPath(o, path, v){ var k = path.split('.'), x = o; for (var i = 0; i < k.length - 1; i++){ if (!x[k[i]]) x[k[i]] = {}; x = x[k[i]]; } x[k[k.length - 1]] = v; }
 
 /* ---------- التشغيل ---------- */
-Store.open().then(function(){ return Store.get('state'); }).then(function(st){
+function validState(st){ return st && typeof st === 'object' && st.settings && typeof st.settings === 'object' && Array.isArray(st.shifts) && Array.isArray(st.tx || []) && Array.isArray(st.people || []); }
+var RECOVERY = null;
+function showRecovery(err){
+  RECOVERY = String(err && err.message || err || '');
+  $('#nav').style.display = 'none';
+  setTitle('استرجاع البيانات');
+  var h = '<div class="notice n-red">مش قادر أقرا البيانات المحفوظة على الموبايل ده. متقلقش، مفيش حاجة اتمسحت لسه.</div>';
+  h += '<div class="card"><h3>رجّع من نسخة</h3><div id="rec-snaps" class="mut">بدوّر على النسخ التلقائية...</div><button class="btn sec" onclick="A.importPick()">استرجاع من ملف نسخة احتياطية</button></div>';
+  h += '<div class="card"><div class="mut">لو مفيش أي نسخة، تقدر تبدأ من الأول. ده هيمسح البيانات اللي مش مقروءة.</div><button class="btn red" onclick="A.freshStart()">ابدأ من الأول</button><div class="mut" style="margin-top:8px;direction:ltr;text-align:left">' + esc(RECOVERY) + '</div></div>';
+  $('#app').innerHTML = h;
+  snapList().then(function(list){ var el = $('#rec-snaps'); if (el) el.innerHTML = list.length ? snapsHtml(list) : 'مفيش نسخ تلقائية.'; }).catch(function(){ var el = $('#rec-snaps'); if (el) el.textContent = 'مفيش نسخ تلقائية.'; });
+}
+Store.open().then(function(){ return Promise.all([Store.get('state'), Store.get('rev')]); }).then(function(r){
+  var st = r[0]; REV = Number(r[1]) || 0;
+  if (st !== undefined && st !== null && !validState(st)) throw new Error('state invalid');
   S = E.migrate(st);
   recompute();
-  if (!st) Store.set('state', S);
+  if (!st) persist();
   render();
-}).catch(function(e){ $('#app').innerHTML = '<div class="notice n-red">مش قادر أفتح التخزين: ' + esc(e) + '</div>'; });
+  snapshot('نسخة اليوم', 'daily');
+}).catch(function(e){ console.error(e); showRecovery(e); });
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState !== 'visible' || !S || RECOVERY !== null) return;
+  Store.get('rev').then(function(r){ if ((Number(r) || 0) !== REV) reloadState().then(function(){ toast('اتحدثت البيانات'); }); }).catch(function(){});
+});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
 if (!NATIVE && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(function(){});
 </script>
