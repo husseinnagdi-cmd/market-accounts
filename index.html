@@ -937,14 +937,19 @@ function scrSettings(){
   h += '<button class="btn sec" onclick="A.addType()">+ نوع عملية جديد</button><button class="btn sm sec" onclick="A.resetTypes()">رجّع الأنواع الافتراضية</button></div>';
   h += '<div class="card"><h3>الأرصدة الافتتاحية</h3><button class="btn sec" onclick="location.hash=\'#/setup\'">تعديل الأرصدة الافتتاحية</button></div>';
   h += '<div class="card"><h3>مسح كل البيانات</h3><div class="mut">اعمل نسخة احتياطية الأول.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
-  h += '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
+  h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
   return h;
 }
 
 /* ---------- الملفات ---------- */
-function download(blob, name){ var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
+var NATIVE = window.AndroidBridge || null;
+function toB64(blob){ return new Promise(function(ok, no){ var r = new FileReader(); r.onload = function(){ var x = String(r.result); ok(x.slice(x.indexOf(',') + 1)); }; r.onerror = no; r.readAsDataURL(blob); }); }
+if (NATIVE) window.print = function(){ NATIVE.print('حسابات الماركت'); };
+window.__androidBack = function(){ var sh = $('#sheet'); if (sh && sh.classList.contains('on')) { closeSheet(); return true; } var h = location.hash || ''; if (h && h !== '#/home' && h !== '#/setup' && h !== '#/') { history.back(); return true; } return false; };
+function download(blob, name){ if (NATIVE) { toB64(blob).then(function(d){ NATIVE.saveFile(name, blob.type || 'application/octet-stream', d); }); return; } var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
 function deliver(blob, name, mode, title){
+  if (NATIVE) return toB64(blob).then(function(d){ var t = blob.type || 'application/octet-stream'; if (mode === 'share') NATIVE.shareFile(name, t, d, title || ''); else NATIVE.saveFile(name, t, d); return true; });
   if (mode === 'share' && navigator.canShare) {
     try {
       var f = new File([blob], name, {type: blob.type});
@@ -1258,7 +1263,7 @@ Store.open().then(function(){ return Store.get('state'); }).then(function(st){
   render();
 }).catch(function(e){ $('#app').innerHTML = '<div class="notice n-red">مش قادر أفتح التخزين: ' + esc(e) + '</div>'; });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
-if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(function(){});
+if (!NATIVE && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(function(){});
 </script>
 </body>
 </html>
