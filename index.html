@@ -1217,6 +1217,7 @@ function scrLedger(acct){
   var h = '<div class="hero"' + (acct === 'insta' ? ' style="background:linear-gradient(135deg,#6d28d9,#a855f7)"' : '') + '><div class="t">' + IC(acct === 'safe' ? 'vault' : 'send') + 'رصيد ' + name + '</div><div class="v"><span class="num">' + fmt(L.balance) + '</span><small>ج</small></div>';
   h += '<div class="s">' + (acct === 'insta' ? 'حساب لوحده، مالوش دعوة بالخزنة' : 'آخر 30 يوم') + '</div><div class="spark">' + lineChart(ser, null, {h: 60, bare: true, color: '#ffffff'}) + '</div>';
   h += '<div class="chips"><span class="chip">داخل الشهر ده <span class="num">' + fmt(mi) + '</span></span><span class="chip">طالع الشهر ده <span class="num">' + fmt(mout) + '</span></span></div></div>';
+  if (acct === 'safe' && C.payTotal > 0) h += '<button class="btn sec" onclick="A.payPick()">' + IC('users') + 'سداد لتاجر أو مورد من الخزنة <span class="badge b-bad num" style="margin-inline-start:6px">' + fmt(C.payTotal) + '</span></button>';
   h += '<div class="row2"><button class="btn" onclick="A.txSheet(\'' + acct + '\')">' + IC('plus') + 'إضافة حركة</button><button class="btn sec" onclick="A.txSheet(\'' + acct + '\',null,\'count\')">' + IC('scale') + (acct === 'safe' ? 'تسوية جرد' : 'تسوية رصيد') + '</button></div>';
   var rows = L.rows.slice().reverse(), lim = pg('led', 100);
   h += '<div class="sec-title">السجل <span class="mut">الأحدث فوق · ' + rows.length + ' حركة</span></div><div class="list">';
@@ -1238,7 +1239,7 @@ function scrDebts(kind){
   var TRD = kind === 'pay' ? traderIds() : {};
   if (!ps.length) return h + empty('users', 'مفيش أسماء هنا لسه', kind === 'recv' ? 'لما حد ياخد حاجة آجل هيظهر هنا.' : 'لما تاخد بضاعة أو رصيد آجل هيظهر هنا.', '<button class="btn sec" style="margin-top:14px" onclick="A.debtAddSheet(\'' + kind + '\')">' + IC('plus') + 'إضافة اسم</button>');
   h += '<div class="list">';
-  ps.forEach(function(p){ h += '<div class="item" onclick="location.hash=\'#/person/' + p.id + '\'"><div class="av' + (p.balance > 0 ? (kind === 'recv' ? ' in' : ' out') : ' neu') + '">' + esc((p.name || '؟').trim().charAt(0)) + '</div><div class="main"><div class="ttl">' + esc(p.name) + (TRD[p.id] ? ' <span class="badge b-amb">تاجر رصيد</span>' : '') + '</div><div class="sub">' + (p.note ? esc(p.note) : (p.balance > 0 ? (kind === 'recv' ? 'عليه فلوس' : 'ليه فلوس') : 'خالص')) + '</div></div><div class="amt">' + N(p.balance, p.balance > 0 ? (kind === 'recv' ? 'pos' : 'neg') : '') + '</div><span class="go">' + IC('left') + '</span></div>'; });
+  ps.forEach(function(p){ h += '<div class="item" onclick="location.hash=\'#/person/' + p.id + '\'"><div class="av' + (p.balance > 0 ? (kind === 'recv' ? ' in' : ' out') : ' neu') + '">' + esc((p.name || '؟').trim().charAt(0)) + '</div><div class="main"><div class="ttl">' + esc(p.name) + (TRD[p.id] ? ' <span class="badge b-amb">تاجر رصيد</span>' : '') + '</div><div class="sub">' + (p.note ? esc(p.note) : (p.balance > 0 ? (kind === 'recv' ? 'عليه فلوس' : 'ليه فلوس') : 'خالص')) + '</div></div><div class="amt">' + N(p.balance, p.balance > 0 ? (kind === 'recv' ? 'pos' : 'neg') : '') + '</div>' + (p.balance > 0.004 ? '<button class="btn sm sec" style="margin:0" onclick="event.stopPropagation();A.settleSheet(\'' + p.id + '\')">' + (kind === 'recv' ? 'تحصيل' : 'سداد') + '</button>' : '<span class="go">' + IC('left') + '</span>') + '</div>'; });
   return h + '</div>';
 }
 function scrPerson(id){
@@ -1247,7 +1248,7 @@ function scrPerson(id){
   if (!p) return empty('alert', 'الاسم ده مش موجود', '', '<a class="btn sec" href="#/debts/recv">الآجل</a>');
   var recv = p.kind === 'recv';
   var h = '<div class="hero" style="background:' + (recv ? 'linear-gradient(135deg,#0f766e,#14b8a6)' : 'linear-gradient(135deg,#9f1239,#e11d48)') + '"><div class="t">' + IC('user') + (recv ? 'مديون لنا' : 'احنا مديونين له') + '</div><div class="v"><span class="num">' + fmt(p.balance) + '</span><small>ج</small></div><div class="s">' + (p.note ? esc(p.note) : p.history.length + ' حركة') + '</div></div>';
-  h += '<div class="row2"><button class="btn" onclick="A.settleSheet(\'' + id + '\')">' + IC(recv ? 'in' : 'out') + (recv ? 'تحصيل' : 'سداد') + '</button><button class="btn sec" onclick="A.debtAddSheet(\'' + p.kind + '\',\'' + id + '\')">' + IC('plus') + 'إضافة مبلغ</button></div>';
+  h += '<div class="row2"><button class="btn" onclick="A.settleSheet(\'' + id + '\')">' + IC(recv ? 'in' : 'out') + (recv ? 'تحصيل' : 'سداد من الخزنة') + '</button><button class="btn sec" onclick="A.debtAddSheet(\'' + p.kind + '\',\'' + id + '\')">' + IC('plus') + 'إضافة مبلغ</button></div>';
   h += '<div class="sec-title">السجل</div>';
   var hist = p.history.slice().reverse();
   if (!hist.length) h += empty('list', 'مفيش حركات', '');
@@ -1344,7 +1345,7 @@ function scrMore(){
   h += '<div class="item" onclick="A.backup()" style="--c:var(--grn)"><div class="av">' + IC('shield') + '</div><div class="main"><div class="ttl">اعمل نسخة احتياطية</div><div class="sub">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleDateString('ar-EG') : 'لسه ماعملتش نسخة') + '</div></div>' + (nb ? '<span class="badge b-amb">مهم</span>' : '') + '<span class="go">' + IC('left') + '</span></div>';
   h += moreItem('#/snaps', 'النسخ التلقائية', 'الموبايل بيحفظ نسخة كل يوم وقبل أي مسح', '', 'clock', 'var(--c-superpay)');
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.4</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.5</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1373,7 +1374,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.4</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.5</div>';
   return h;
 }
 function scrSnaps(){
@@ -1663,17 +1664,28 @@ var A = {
     if (src === 'safe') { t.acct = 'safe'; t.kind = 'advance'; } else { t.acct = 'debt'; t.kind = 'add'; }
     S.tx.push(t); closeSheet(); commit('اتحفظ');
   },
+  payPick: function(){
+    var last = traderIds(), ps = C.people.filter(function(p){ return p.kind === 'pay' && p.balance > 0.004; }).sort(function(a, b){ return (last[b.id] ? 1 : 0) - (last[a.id] ? 1 : 0) || b.balance - a.balance; });
+    var h = '<h2>سداد من الخزنة</h2><div class="mut">اختار التاجر أو المورد. في الخزنة <b class="num">' + fmt(C.safe.balance) + '</b></div>';
+    h += ps.length ? '<div class="list" style="margin-top:12px">' + ps.map(function(p){ return '<div class="item" onclick="A.settleSheet(\'' + p.id + '\')"><div class="av out">' + esc(p.name.trim().charAt(0)) + '</div><div class="main"><div class="ttl">' + esc(p.name) + (last[p.id] ? ' <span class="badge b-amb">تاجر رصيد</span>' : '') + '</div></div><div class="amt neg num">' + fmt(p.balance) + '</div><span class="go">' + IC('left') + '</span></div>'; }).join('') + '</div>' : empty('check', 'مفيش حد ليه فلوس', '');
+    h += '<button class="btn ghost" onclick="closeSheet()">إلغاء</button>';
+    openSheet(h);
+  },
   settleSheet: function(pid){
     var p = C.personById[pid], recv = p.kind === 'recv';
-    var h = '<h2>' + (recv ? 'تحصيل من ' : 'سداد لـ ') + esc(p.name) + '</h2><div class="mut">الرصيد ' + fmt(p.balance) + '</div>';
-    h += '<label>المبلغ (ينفع جزء)</label>' + numInput('st-amt', p.balance > 0 ? p.balance : null) + '<label>التاريخ</label><input type="date" id="st-date" value="' + today() + '">';
-    h += '<label>' + (recv ? 'الفلوس دخلت فين؟' : 'الفلوس اتدفعت منين؟') + '</label><select id="st-src"><option value="safe">الخزنة</option><option value="insta">انستا باي</option><option value="debt">من غير حركة فلوس (تسوية)</option></select>';
-    h += '<label>ملاحظة</label><input id="st-desc"><button class="btn" onclick="A.settleSave(\'' + pid + '\')">حفظ</button><button class="btn sec" onclick="closeSheet()">إلغاء</button>';
+    var h = '<h2>' + (recv ? 'تحصيل من ' : 'سداد لـ ') + esc(p.name) + '</h2><div class="mut">' + (recv ? 'عليه' : 'ليه عندنا') + ' <b class="num">' + fmt(p.balance) + '</b>' + (recv ? '' : ' · في الخزنة <b class="num">' + fmt(C.safe.balance) + '</b>') + '</div>';
+    h += '<label>المبلغ (كله أو جزء منه)</label>' + numInput('st-amt', p.balance > 0 ? p.balance : null);
+    if (p.balance > 0) h += '<div class="tr-chips" style="margin-top:8px"><button type="button" onclick="$(\'#st-amt\').value=\'' + p.balance + '\'">كل المبلغ ' + fmt(p.balance) + '</button>' + (p.balance >= 2 ? '<button type="button" onclick="$(\'#st-amt\').value=\'' + Math.round(p.balance / 2) + '\'">النص ' + fmt(Math.round(p.balance / 2)) + '</button>' : '') + '</div>';
+    h += '<label>التاريخ</label><input type="date" id="st-date" value="' + today() + '">';
+    h += '<label>' + (recv ? 'الفلوس دخلت فين؟' : 'الفلوس اتدفعت منين؟') + '</label><select id="st-src"><option value="safe">الخزنة (بيتخصم منها)</option><option value="insta">انستا باي</option><option value="debt">من غير حركة فلوس (تسوية)</option></select>';
+    h += '<label>ملاحظة (اختياري)</label><input id="st-desc"><button class="btn" onclick="A.settleSave(\'' + pid + '\')">' + IC('check') + (recv ? 'حفظ التحصيل' : 'حفظ السداد') + '</button><button class="btn sec" onclick="closeSheet()">إلغاء</button>';
     openSheet(h);
   },
   settleSave: function(pid){
     var p = C.personById[pid], amt = parseNum($('#st-amt').value), src = $('#st-src').value;
     if (!amt || isNaN(amt) || amt < 0) { alert('اكتب المبلغ.'); return; }
+    if (amt > p.balance + 0.004 && !confirm('المبلغ ده أكبر من ' + (p.kind === 'recv' ? 'اللي عليه' : 'اللي ليه') + ' (' + fmt(p.balance) + '). تحفظه كده؟')) return;
+    if (src === 'safe' && p.kind === 'pay' && amt > C.safe.balance + 0.004 && !confirm('المبلغ أكبر من رصيد الخزنة (' + fmt(C.safe.balance) + '). الخزنة هتبقى بالسالب. تحفظه كده؟')) return;
     var t = {id: uid(), ts: Date.now(), acct: src, date: $('#st-date').value || today(), amount: amt, desc: $('#st-desc').value.trim(), personId: pid};
     t.kind = src === 'debt' ? 'settle' : (p.kind === 'recv' ? 'collect' : 'payDebt');
     S.tx.push(t); closeSheet(); commit('اتحفظ');
