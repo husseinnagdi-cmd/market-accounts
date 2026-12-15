@@ -79,6 +79,19 @@ nav.bottom a.fab svg.i{width:30px;height:30px;stroke-width:2.6}
 .hero .chip{background:rgba(255,255,255,.16);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:700}
 .hscroll{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px 16px;padding:2px 16px 8px;scrollbar-width:none}
 .hscroll::-webkit-scrollbar{display:none}
+.svc-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.svc{background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:12px;box-shadow:var(--sh);color:inherit;text-decoration:none;position:relative;overflow:hidden;display:block}
+.svc:after{content:'';position:absolute;inset:auto 0 0 0;height:3px;background:var(--c);opacity:.9}
+.svc-h{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.blogo{flex:0 0 40px;width:40px;height:40px;border-radius:13px;display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 3px 10px rgba(0,0,0,.18)}
+.blogo svg{display:block}
+.svc-n{font-weight:800;font-size:14.5px;line-height:1.25}
+.svc-n small{display:block;font-weight:600;font-size:11px;color:var(--mut)}
+.svc-r{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:12px;color:var(--mut);padding:3px 0}
+.svc-r + .svc-r{border-top:1px dashed var(--bd);margin-top:3px;padding-top:6px}
+.svc-r b{color:var(--txt);font-weight:800;font-size:14px}
+.svc-r.big b{font-size:19px;font-weight:900}
+.svc-r b.neg{color:var(--red)}
 .acc{flex:0 0 156px;scroll-snap-align:start;background:var(--card);border:1px solid var(--bd);border-radius:20px;padding:14px;box-shadow:var(--sh);position:relative;overflow:hidden;color:inherit;text-decoration:none}
 .acc:before{content:'';position:absolute;inset:0 0 auto 0;height:4px;background:var(--c)}
 .acc .ic{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--c) 15%,transparent);color:var(--c);margin-bottom:8px}
@@ -1369,16 +1382,9 @@ function scrHome(){
   h += '<div class="s">' + (Math.abs(wk) > 0.004 ? (wk > 0 ? 'زاد ' : 'قلّ ') + '<span class="num">' + fmt(Math.abs(wk)) + '</span> في آخر 7 أيام' : 'ثابت في آخر 7 أيام') + '</div>';
   h += '<div class="spark">' + lineChart(sb, null, {h: 54, bare: true, color: '#ffffff'}) + '</div>';
   h += '<div class="chips"><span class="chip">آجل لينا <span class="num">' + fmt(C.recvTotal) + '</span></span><span class="chip">آجل علينا <span class="num">' + fmt(C.payTotal) + '</span></span></div></a>';
+  h += homeBalances(c);
   if (todo.length) h += '<div class="card todo"><h3>' + IC('alert') + 'محتاج منك</h3>' + todo.map(function(x){ return '<div class="todo-i">' + x + '</div>'; }).join('') + '</div>';
   h += '<div class="qa"><a href="#/shift/new"><span class="ic">' + IC('receipt') + '</span>تقفيل شفت</a><button onclick="A.txSheet(\'safe\')"><span class="ic">' + IC('vault') + '</span>حركة خزنة</button><button onclick="A.debtAddSheet(\'recv\')"><span class="ic">' + IC('users') + '</span>آجل</button><a href="#/reports"><span class="ic">' + IC('chart') + '</span>التقارير</a></div>';
-  // الأدراج والمكن
-  h += '<div class="sec-title">الأرصدة دلوقتي</div><div class="hscroll">';
-  ['vodafone','fawry','momken','superpay'].forEach(function(m){
-    h += '<div class="acc" style="--c:' + dcol(m) + '"><div class="ic">' + IC(DMETA[m].ic) + '</div><div class="t">' + dn(m) + '</div><div class="v num">' + fmt(c.bal[m]) + '</div><div class="s">' + (m === 'vodafone' ? 'المحفظة' : 'رصيد المكنة') + ' · الدرج <span class="num">' + fmt(c.drawer[m]) + '</span></div></div>';
-  });
-  h += '<div class="acc" style="--c:var(--c-cashier)"><div class="ic">' + IC('cash') + '</div><div class="t">درج الكاشير</div><div class="v num">' + fmt(c.drawer.cashier) + '</div><div class="s">الفكّة للشفت الجاي</div></div>';
-  h += '<a class="acc" href="#/insta" style="--c:var(--c-insta)"><div class="ic">' + IC('send') + '</div><div class="t">انستا باي</div><div class="v num">' + fmt(C.insta.balance) + '</div><div class="s">حساب برّه الخزنة</div></a>';
-  h += '</div>';
   // النهارده
   var td = C.daily[t] || {shifts: 0, profit: 0, sales: 0, toSafe: 0, expense: 0};
   h += '<div class="sec-title">النهارده <span class="mut">' + td.shifts + ' شفت</span></div><div class="grid">';
@@ -1398,6 +1404,30 @@ function scrHome(){
     h += '<div class="sec-title">آخر شفت <a href="#/shifts">كل الشفتات</a></div><div class="list">' + shiftItem(last, true) + '</div>';
   } else h += empty('receipt', 'لسه مفيش شفتات', 'أول ما تقفل أول شفت هتلاقي هنا ملخصه والرسوم.', '<a class="btn" href="#/shift/new" style="margin-top:14px">' + IC('plus') + 'تقفيل أول شفت</a>');
   return h;
+}
+var BRAND = {
+  vodafone: {bg: 'linear-gradient(135deg,#ff2a2a,#c10000)', name: 'فودافون كاش', svg: '<circle cx="20" cy="20" r="11.5" fill="#fff"/><path d="M22.6 13.2c-3.9.2-7 3.4-7 7.4 0 3.2 2.1 5.9 5 6.8-.2-.9-.3-1.8-.3-2.7 0-3.2 1.8-5.6 4.4-6.5-.3-2-1-3.7-2.1-5z" fill="#e60000"/>'},
+  fawry: {bg: 'linear-gradient(135deg,#ffd200,#f2a900)', name: 'فوري', svg: '<text x="20" y="27.5" text-anchor="middle" font-size="22" font-weight="900" fill="#0b3d91" font-family="Arial,sans-serif" font-style="italic">f</text><circle cx="28.5" cy="12" r="2.6" fill="#0b3d91"/>'},
+  momken: {bg: 'linear-gradient(135deg,#1aa7ec,#0b62d6)', name: 'ممكن', svg: '<path d="M10 27V15.5c0-1.4 1.6-2 2.5-.9l5.4 6.6c.9 1.1 2.5 1.1 3.4 0l5.4-6.6c.9-1.1 2.5-.5 2.5.9V27" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>'},
+  superpay: {bg: 'linear-gradient(135deg,#9b5cff,#5b21b6)', name: 'سوبر باي', svg: '<path d="M22.5 9 13 22h6.5l-2 9L27 18h-6.5z" fill="#fff"/>'},
+  cashier: {bg: 'linear-gradient(135deg,#64748b,#334155)', name: 'الكاشير', svg: '<rect x="9" y="17" width="22" height="13" rx="2.5" fill="#fff"/><rect x="13" y="10" width="14" height="6" rx="1.5" fill="#fff" opacity=".85"/><rect x="12" y="20" width="16" height="2.4" rx="1.2" fill="#334155"/><circle cx="14" cy="26" r="1.3" fill="#334155"/><circle cx="18" cy="26" r="1.3" fill="#334155"/><circle cx="22" cy="26" r="1.3" fill="#334155"/><circle cx="26" cy="26" r="1.3" fill="#334155"/>'},
+  insta: {bg: 'linear-gradient(135deg,#7b2ff7,#1d7cf2)', name: 'انستا باي', svg: '<path d="M11 21.5 28.5 12l-5 17-4.2-6.3z" fill="#fff"/><path d="M19.3 22.7 28.5 12" stroke="#5a3fe0" stroke-width="1.6"/>'}
+};
+function brandLogo(id){ var b = BRAND[id]; return '<span class="blogo" style="background:' + b.bg + '"><svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">' + b.svg + '</svg></span>'; }
+function svcCard(id, rows, href, sub){
+  var tag = href ? 'a' : 'div';
+  var h = '<' + tag + ' class="svc" style="--c:' + (id === 'insta' ? 'var(--c-insta)' : dcol(id)) + '"' + (href ? ' href="' + href + '"' : '') + '>';
+  h += '<div class="svc-h">' + brandLogo(id) + '<div class="svc-n">' + BRAND[id].name + (sub ? '<small>' + sub + '</small>' : '') + '</div></div>';
+  rows.forEach(function(r){ h += '<div class="svc-r' + (r[2] ? ' big' : '') + '"><span>' + r[0] + '</span><b class="num' + (r[1] < 0 ? ' neg' : '') + '">' + fmt(r[1]) + '</b></div>'; });
+  return h + '</' + tag + '>';
+}
+function homeBalances(c){
+  var h = '<div class="sec-title">الأرصدة دلوقتي</div><div class="svc-grid">';
+  h += svcCard('vodafone', [['رصيد المحفظة', c.bal.vodafone, 1], ['درج فودافون كاش', c.drawer.vodafone]]);
+  ['fawry', 'momken', 'superpay'].forEach(function(m){ h += svcCard(m, [['رصيد المكنة', c.bal[m], 1], ['درج ' + BRAND[m].name, c.drawer[m]]]); });
+  h += svcCard('cashier', [['الدرج (الفكّة)', c.drawer.cashier, 1]], null, 'بيفضل للشفت الجاي');
+  h += svcCard('insta', [['الرصيد', C.insta.balance, 1]], '#/insta', 'حساب برّه الخزنة');
+  return h + '</div>';
 }
 function shiftItem(s, withDate){
   return '<div class="item" onclick="location.hash=\'#/shift/view/' + s.id + '\'"><span class="av">' + esc((s.employee || '؟').trim().charAt(0)) + '</span><div class="main"><div class="ttl">' + esc(s.employee || 'بدون اسم') + '</div><div class="sub">' + (withDate ? esc(s.date) + ' · ' : '') + 'مكسب <span class="num">' + fmt(s.profit) + '</span> · للخزنة <span class="num">' + fmt(s.toSafe) + '</span> · ' + s.ops.length + ' عملية</div></div>' + (s.bigDiffs ? '<span class="badge b-bad">' + s.bigDiffs + ' فرق</span>' : '<span class="badge b-ok">' + IC('check').replace('class="i"', 'class="i" style="width:14px;height:14px"') + 'مظبوط</span>') + '</div>';
@@ -1775,7 +1805,7 @@ function scrMore(){
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
   h += '</div><div class="sec-title">للطوارئ</div><div class="list menu">';
   h += moreItem('#/recon', 'تسوية شاملة', 'لما الحسابات تتلغبط جامد بس' + ((C.recons || []).length ? ' · ' + C.recons.length + ' قبل كده' : ''), '', 'scale', 'var(--red)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.9</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 2.0</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1804,7 +1834,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.9</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 2.0</div>';
   return h;
 }
 function scrSnaps(){
