@@ -145,6 +145,13 @@ td.n{direction:ltr;text-align:left;white-space:nowrap;font-weight:700}
 .live div{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
 .notice{display:flex;gap:10px;align-items:flex-start;border-radius:16px;padding:12px 14px;margin-bottom:12px;font-size:15px;font-weight:600}
 .notice svg.i{margin-top:2px}
+.tu-box{background:color-mix(in srgb,var(--c) 9%,var(--card2));border:1px dashed color-mix(in srgb,var(--c) 45%,transparent);border-radius:16px;padding:12px;margin:6px 0 4px}
+.tu-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tu-h b{font-size:15px}.tu-h .mut{font-size:12px}
+.tu-h .btn{margin:0;flex:none;background:var(--c);color:#fff;box-shadow:none}
+.tu-i{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding:9px 12px;border-radius:12px;background:var(--card);font-weight:700;font-size:14px;cursor:pointer}
+.tu-i span{display:flex;align-items:center;gap:6px}.tu-i svg.i{width:18px;height:18px;color:var(--c)}
+.tu-i b{color:var(--grn)}
 .n-info{background:var(--pril);color:var(--pri)}
 body.wiz nav.bottom{display:none}
 body.wiz main{padding-bottom:110px}
@@ -686,6 +693,12 @@ function today(){ return E.localToday(); }
 function addDays(d, k){ var t = new Date(d + 'T12:00:00'); t.setDate(t.getDate() + k); return t.toISOString().slice(0, 10); }
 function dn(id){ return E.DRAWER_BY_ID[id] ? E.DRAWER_BY_ID[id].name : id; }
 function T(id){ return S.settings.opTypes.find(function(t){ return t.id === id; }); }
+var TU = {src: 'safe'};
+function tuType(k){
+  var eff = k === 'safe' ? 'safe_out' : 'pay_add', t = T(k === 'safe' ? 'topupSafe' : 'topupCredit');
+  if (t && t.effect === eff && t.m > 0 && !t.d) return t;
+  return S.settings.opTypes.find(function(x){ return x.effect === eff && x.m > 0 && !x.d; }) || null;
+}
 function toast(msg){ var t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(function(){ t.style.display = 'none'; }, 2600); }
 function numInput(id, val, ph, extra){ return '<input class="numin" id="' + id + '" inputmode="decimal" autocomplete="off" placeholder="' + esc(ph || '0') + '" value="' + (val === null || val === undefined ? '' : esc(val)) + '" ' + (extra || '') + '>'; }
 function badge(diff, normal){ return normal ? '<span class="badge b-ok">طبيعي</span>' : '<span class="badge b-bad">فرق</span>'; }
@@ -1044,10 +1057,11 @@ function scrShiftForm(id){
       h += '<div class="notice n-info" style="margin:14px 0 0">' + IC('clock') + '<div id="prev-info"></div></div></div>';
       h += '<div class="card"><label style="margin-top:0">ملاحظة على الشفت (اختياري)</label><input value="' + esc(D.note) + '" oninput="A.df(\'note\',this.value)" placeholder="أي حاجة حصلت في الشفت"></div>';
     } else if (x.k === 'ops') {
-      h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--c-insta)">' + IC('list') + '</div><div><h2>العمليات</h2><div class="mut">شحن، تحويل، سحب، آجل، تزويد من الخزنة…</div></div></div><div id="ops-list"></div><button class="btn sec" onclick="A.opSheet()">' + IC('plus') + ' إضافة عملية</button></div>';
+      h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--c-insta)">' + IC('list') + '</div><div><h2>العمليات</h2><div class="mut">شحن، تحويل، سحب، آجل، تزويد من الخزنة…</div></div></div><div id="ops-list"></div><div class="row2"><button class="btn sec" onclick="A.opSheet()">' + IC('plus') + ' إضافة عملية</button><button class="btn sec" onclick="A.topupSheet()">' + IC('wallet') + ' تزويد رصيد مكنة</button></div></div>';
     } else if (x.d) {
       var d = x.d, a = D.actual[d.id] || {};
       h += '<div class="card" style="--c:' + dcol(d.id) + '"><div class="dhead"><div class="ic">' + IC(x.ic) + '</div><div><h2>' + d.name + '</h2><div class="mut" id="st-' + d.id + '"></div></div></div>';
+      if (d.hasBal) h += '<div class="tu-box"><div class="tu-h"><div><b>اتزوّد رصيد ' + d.name + ' في الشفت ده؟</b><div class="mut">من الخزنة أو آجل من الشركة</div></div><button class="btn sm" onclick="A.topupSheet(\'' + d.id + '\')">' + IC('plus') + 'تزويد رصيد</button></div><div id="tu-' + d.id + '"></div></div>';
       if (d.id === 'cashier') h += '<label>مبيعات المحل (المتوقع من السيستم)</label>' + numInput('sys', D.systemSales, '0', 'oninput="A.dn(\'systemSales\',this)"');
       h += '<label>الدرج الفعلي (اللي اتعدّ)</label>' + numInput('a-' + d.id + '-drawer', a.drawer, '', 'oninput="A.dn(\'actual.' + d.id + '.drawer\',this)"');
       if (d.hasBal) h += '<label>' + (d.id === 'vodafone' ? 'رصيد المحفظة الفعلي' : 'رصيد المكنة الفعلي') + '</label>' + numInput('a-' + d.id + '-bal', a.bal, '', 'oninput="A.dn(\'actual.' + d.id + '.bal\',this)"');
@@ -1122,6 +1136,9 @@ function liveShiftNow(){
     if (a.drawer !== null && a.drawer !== undefined) x += diffRow('فرق الدرج', s.diff.drawer[d.id], s.normal.drawer[d.id]);
     if (d.hasBal && a.bal !== null && a.bal !== undefined) x += diffRow('فرق الرصيد', s.diff.bal[d.id], s.normal.bal[d.id]);
     lv.innerHTML = x;
+    var tb = $('#tu-' + d.id);
+    if (tb) { var tus = s.ops.filter(function(o){ var ty = T(o.type); return o.drawer === d.id && ty && ty.m > 0 && !ty.d && (ty.effect === 'safe_out' || ty.effect === 'pay_add'); });
+      tb.innerHTML = tus.length ? tus.map(function(o){ return '<div class="tu-i" onclick="A.opSheet(\'' + o.id + '\')"><span>' + IC(T(o.type).effect === 'safe_out' ? 'vault' : 'users') + esc(o.typeName) + (o.personId ? ' · ' + esc(personName(o.personId)) : '') + '</span><b class="num">+' + fmt(o.mv) + '</b></div>'; }).join('') : ''; }
     var ch = $('#ws-' + d.id); if (ch) { ch.classList.toggle('bad', bad); ch.title = typed ? (bad ? 'فيه فرق' : 'مظبوط') : ''; }
   });
   var ol = $('#ops-list');
@@ -1311,7 +1328,7 @@ function scrMore(){
   h += '<div class="item" onclick="A.backup()" style="--c:var(--grn)"><div class="av">' + IC('shield') + '</div><div class="main"><div class="ttl">اعمل نسخة احتياطية</div><div class="sub">' + (S.meta.lastBackup ? 'آخر نسخة: ' + new Date(S.meta.lastBackup).toLocaleDateString('ar-EG') : 'لسه ماعملتش نسخة') + '</div></div>' + (nb ? '<span class="badge b-amb">مهم</span>' : '') + '<span class="go">' + IC('left') + '</span></div>';
   h += moreItem('#/snaps', 'النسخ التلقائية', 'الموبايل بيحفظ نسخة كل يوم وقبل أي مسح', '', 'clock', 'var(--c-superpay)');
   h += moreItem('#/settings', 'الإعدادات', 'الشكل، الموظفين، الفكّة، أنواع العمليات', '', 'sliders', 'var(--mut)');
-  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.2</div>';
+  return h + '</div><div class="mut" style="text-align:center;margin-top:18px">' + IC('shield') + ' البيانات محفوظة على الجهاز ده بس، ومن غير نت.<br>إصدار 1.3</div>';
 }
 function scrSettings(){
   setTitle('الإعدادات', backBtn());
@@ -1340,7 +1357,7 @@ function scrSettings(){
   h += '<div class="card"><div class="dhead"><div class="ic" style="--c:var(--red)">' + IC('trash') + '</div><h2>مسح كل البيانات</h2></div><div class="mut">اعمل نسخة احتياطية الأول. النسخ التلقائية بتفضل موجودة لو احتجت ترجع.</div><button class="btn red" onclick="A.wipe()">مسح كل البيانات من الموبايل ده</button></div>';
   h += NATIVE ? '<div class="mut" style="text-align:center">البيانات محفوظة جوه التطبيق على الموبايل. لو مسحت التطبيق بتتمسح، فخلي النسخ الاحتياطي منتظم.</div>' : '<div class="mut" style="text-align:center">' + (navigator.storage && navigator.storage.persist ? 'التخزين الدائم: <span id="persist">...</span>' : '') + '</div>';
   setTimeout(function(){ var el = $('#persist'); if (el && navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(function(p){ el.textContent = p ? 'مفعّل' : 'مش مفعّل (المتصفح ممكن يمسح البيانات لو المساحة قلّت، فخلي النسخ الاحتياطي منتظم)'; }); }, 0);
-  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.2</div>';
+  h += '<div class="mut" style="text-align:center;margin-top:6px">إصدار 1.3</div>';
   return h;
 }
 function scrSnaps(){
@@ -1438,6 +1455,42 @@ var A = {
     h += '<button class="btn" onclick="A.opSave(false)">حفظ</button>' + (op ? '' : '<button class="btn sec" onclick="A.opSave(true)">حفظ وإضافة عملية تانية</button>') + '<button class="btn sec" onclick="closeSheet()">إلغاء</button>';
     openSheet(h); A.opType(true);
     setTimeout(function(){ var w = $('#op-m-w'); if (!w) return; var f = w.style.display !== 'none' ? $('#op-m') : $('#op-d'); if (f) f.focus(); }, 50);
+  },
+  topupSheet: function(drawer){
+    var ts = tuType('safe'), tc = tuType('credit');
+    if (!ts && !tc) { alert('أنواع تزويد الرصيد مش موجودة. رجّعها من الإعدادات > أنواع العمليات.'); return; }
+    var mach = E.DRAWERS.filter(function(x){ return x.hasBal; });
+    if (!drawer) drawer = mach.some(function(x){ return x.id === LAST.drawer; }) ? LAST.drawer : mach[0].id;
+    TU = {src: ts ? 'safe' : 'credit'};
+    var h = '<h2>تزويد رصيد مكنة</h2><div class="mut">الرصيد اللي اتضاف للمكنة أثناء الشفت</div>';
+    h += '<label>المكنة</label><select id="tu-drawer">' + mach.map(function(x){ return '<option value="' + x.id + '"' + (x.id === drawer ? ' selected' : '') + '>' + x.name + '</option>'; }).join('') + '</select>';
+    h += '<label>الرصيد جه منين؟</label><div class="tabs" id="tu-src" style="margin-bottom:0">' + (ts ? '<button type="button" data-s="safe" onclick="A.tuSrc(\'safe\')">' + IC('vault') + ' من الخزنة</button>' : '') + (tc ? '<button type="button" data-s="credit" onclick="A.tuSrc(\'credit\')">' + IC('users') + ' آجل (علينا)</button>' : '') + '</div>';
+    h += '<label>المبلغ</label>' + numInput('tu-amt', null);
+    h += '<div id="tu-p-w"><label>اسم الشركة أو المورد (هيتضاف لآجل علينا)</label><input id="tu-p" list="dl-tu" autocomplete="off"><datalist id="dl-tu">' + S.people.filter(function(x){ return x.kind === 'pay'; }).map(function(x){ return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist></div>';
+    h += '<label>تفاصيل (اختياري)</label><input id="tu-x">';
+    h += '<div class="notice n-info" id="tu-hint" style="margin-top:12px"></div>';
+    h += '<button class="btn" onclick="A.topupSave()">' + IC('check') + 'حفظ التزويد</button><button class="btn ghost" onclick="closeSheet()">إلغاء</button>';
+    openSheet(h); A.tuSrc(TU.src);
+    setTimeout(function(){ var f = $('#tu-amt'); if (f) f.focus(); }, 50);
+  },
+  tuSrc: function(k){
+    TU.src = k;
+    document.querySelectorAll('#tu-src button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-s') === k); });
+    $('#tu-p-w').style.display = k === 'credit' ? '' : 'none';
+    $('#tu-hint').innerHTML = IC('alert') + '<div>' + (k === 'safe' ? 'المبلغ هيتخصم من الخزنة ويتزوّد على رصيد المكنة المتوقع.' : 'المبلغ هيتزوّد على رصيد المكنة ويتسجّل آجل علينا للاسم ده. الخزنة مش هتتأثر.') + '</div>';
+  },
+  topupSave: function(){
+    var t = tuType(TU.src); if (!t) return;
+    var dr = $('#tu-drawer').value, m = parseNum($('#tu-amt').value);
+    if (isNaN(m) || !m) { alert('اكتب المبلغ.'); return; }
+    if (m < 0) { alert('اكتب المبلغ من غير سالب.'); return; }
+    if (m > 1000000 && !confirm('المبلغ ده كبير أوي (أكتر من مليون). متأكد إنه مظبوط؟')) return;
+    if (E.allowedDrawers(t).indexOf(dr) < 0) { alert('نوع "' + t.name + '" مش متاح للمكنة دي. عدّله من الإعدادات > أنواع العمليات.'); return; }
+    var pid = null;
+    if (t.effect === 'pay_add') { var nm = $('#tu-p').value.trim(); if (!nm) { alert('اكتب اسم الشركة أو المورد.'); return; } pid = findOrCreatePerson(nm, 'pay'); persist(); }
+    D.ops.push({id: uid(), type: t.id, drawer: dr, m: m, d: null, details: $('#tu-x').value.trim(), personId: pid});
+    LAST.drawer = dr;
+    saveDraft(); closeSheet(); liveShiftNow(); toast('اتسجّل تزويد ' + fmt(m) + ' على ' + dn(dr));
   },
   opType: function(keepDrawer){
     var t = T($('#op-type').value); if (!t) return;
