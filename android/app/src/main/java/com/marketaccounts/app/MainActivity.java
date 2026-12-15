@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(0xFF0F766E);
+        applyBars(0xFFF3F5F9, true);
 
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
                 .setDomain(HOST)
@@ -188,7 +188,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void applyBars(int color, boolean darkIcons) {
+        getWindow().setStatusBarColor(color);
+        getWindow().setNavigationBarColor(color);
+        if (web != null) web.setBackgroundColor(color);
+        android.view.View v = getWindow().getDecorView();
+        int f = v.getSystemUiVisibility();
+        f = darkIcons ? (f | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (f & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        if (Build.VERSION.SDK_INT >= 26) f = darkIcons ? (f | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) : (f & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        v.setSystemUiVisibility(f);
+    }
+
     private class Bridge {
+        @JavascriptInterface
+        public void setBars(String hex, boolean darkIcons) {
+            final int c;
+            try { c = 0xFF000000 | Integer.parseInt(hex.replace("#", ""), 16); } catch (Exception e) { return; }
+            runOnUiThread(() -> applyBars(c, darkIcons));
+        }
+
         @JavascriptInterface
         public void saveFile(String name, String mime, String base64) {
             final byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
